@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
+import { applyBodyToProfile, type EnergySnapshot } from "./energy/model";
 import type { Profile, RaceEvent, RunFeedback, RunSummary } from "./types";
 import {
   applyLocalBackup,
@@ -20,6 +21,7 @@ import {
   saveLocalAutoSync,
   saveLocalFeedback,
   saveLocalLastSync,
+  saveLocalEnergy,
   saveLocalProfile,
   saveLocalRaces,
   saveLocalRuns,
@@ -27,6 +29,8 @@ import {
   saveOnboardingDone,
   type LocalBackup,
 } from "./local-store";
+import { fetchGarminEnergy } from "./garmin/fetch-energy";
+import { obtainToken } from "./garmin/personal-api";
 import { getGarminApiKey } from "./garmin-key";
 import {
   mergeSyncIntoState,
@@ -72,6 +76,10 @@ interface AppStateValue {
   completeOnboarding: () => Promise<void>;
   exportBackup: () => Promise<LocalBackup>;
   importBackup: (backup: LocalBackup) => Promise<void>;
+  energy: EnergySnapshot | null;
+  energyRefreshing: boolean;
+  energyError: string | null;
+  refreshEnergy: () => Promise<void>;
   runSync: (options?: {
     days?: number;
     apiKey?: string;
@@ -108,7 +116,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [energy, setEnergy] = useState<EnergySnapshot | null>(null);
+  const [energyRefreshing, setEnergyRefreshing] = useState(false);
+  const [energyError, setEnergyError] = useState<string | null>(null);
   const syncingRef = useRef(false);
+  const energyRefreshRef = useRef(false);
   const stateRef = useRef({
     profile,
     runs,
@@ -130,6 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setOnboardingDone(local.onboardingDone);
     setLastSync(local.lastSync);
     setAutoSyncState(local.autoSync);
+    setEnergy(local.energy);
   }, []);
 
   useEffect(() => {
@@ -240,20 +253,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           geo && (merged.profile.lastLat !== geo.lat || merged.profile.lastLon !== geo.lon)
             ? { ...merged.profile, lastLat: geo.lat, lastLon: geo.lon }
             : merged.profile;
-        setProfile(profileWithGeo);
+        const profileWithBody = result.energy
+          ? applyBodyToProfile(profileWithGeo, result.energy.body)
+          : profileWithGeo;
+        setProfile(profileWithBody);
         setRuns(merged.runs);
         setVo2(merged.vo2);
         setLastSync(merged.lastSync);
+        if (result.energy) {
+          setEnergy(result.energy);
+          setEnergyError(null);
+        }
         if (merged.ignoredIds.length) {
           await saveIgnoredActivityIds([...ignoredIds, ...merged.ignoredIds]);
         }
         await Promise.all([
-          saveLocalProfile(profileWithGeo),
+          saveLocalProfile(profileWithBody),
           saveLocalRuns(merged.runs),
           saveLocalVo2(merged.vo2),
           merged.lastSync
             ? saveLocalLastSync(merged.lastSync)
             : Promise.resolve(),
+          result.energy ? saveLocalEnergy(result.energy) : Promise.resolve(),
         ]);
         return result;
       } catch (e) {
@@ -268,6 +289,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  const refreshEnergy = useCallback(async () => {
+    if (energyRefreshRef.current) return;
+    const key = await getGarminApiKey();
+    if (!key) {
+      setEnergyError("Brak klucza Garmin. Wklej go w Ustawieniach.");
+      return;
+    }
+    energyRefreshRef.current = true;
+    setEnergyRefreshing(true);
+    setEnergyError(null);
+    try {
+      const token = await obtainToken(key);
+      const snapshot = await fetchGarminEnergy(token);
+      const next = applyBodyToProfile(stateRef.current.profile, snapshot.body);
+      setProfile(next);
+      setEnergy(snapshot);
+      await Promise.all([saveLocalProfile(next), saveLocalEnergy(snapshot)]);
+    } catch (e) {
+      setEnergyError(e instanceof Error ? e.message : "Nie udało się pobrać danych z Garmina.");
+    } finally {
+      energyRefreshRef.current = false;
+      setEnergyRefreshing(false);
+    }
+  }, []);
 
   const tryAutoSync = useCallback(async () => {
     const current = stateRef.current;
@@ -308,6 +354,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       syncing,
       syncProgress,
       syncError,
+      energy,
+      energyRefreshing,
+      energyError,
+      refreshEnergy,
       refreshData,
       setProfileLocal,
       setRunsLocal,
@@ -343,6 +393,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       syncing,
       syncProgress,
       syncError,
+      energy,
+      energyRefreshing,
+      energyError,
+      refreshEnergy,
       refreshData,
       setProfileLocal,
       setRunsLocal,

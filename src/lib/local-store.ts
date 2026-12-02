@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { EnergySnapshot } from "./energy/model";
 import type { Profile, RaceEvent, RunFeedback, RunSummary } from "./types";
 
 const KEYS = {
@@ -11,6 +12,7 @@ const KEYS = {
   feedback: "app.runFeedback",
   onboardingDone: "app.onboardingDone",
   ignoredActivities: "app.ignoredActivities",
+  energy: "app.energy",
 } as const;
 
 /** Pełne track/hrHist tylko dla ostatnich N dni — starsze bez GPS/hist (limit AsyncStorage). */
@@ -50,8 +52,9 @@ export async function loadLocalState(): Promise<{
   races: RaceEvent[];
   feedback: Record<string, RunFeedback>;
   onboardingDone: boolean;
+  energy: EnergySnapshot | null;
 }> {
-  const [profile, runs, vo2, lastSync, autoSyncRaw, races, feedback, onboardingRaw] =
+  const [profile, runs, vo2, lastSync, autoSyncRaw, races, feedback, onboardingRaw, energy] =
     await Promise.all([
       readJson<Profile>(KEYS.profile),
       readJson<RunSummary[]>(KEYS.runs),
@@ -61,6 +64,7 @@ export async function loadLocalState(): Promise<{
       readJson<RaceEvent[]>(KEYS.races),
       readJson<Record<string, RunFeedback>>(KEYS.feedback),
       AsyncStorage.getItem(KEYS.onboardingDone),
+      readJson<EnergySnapshot>(KEYS.energy),
     ]);
   return {
     profile,
@@ -71,7 +75,12 @@ export async function loadLocalState(): Promise<{
     races: races ?? [],
     feedback: feedback ?? {},
     onboardingDone: onboardingRaw === "1",
+    energy,
   };
+}
+
+export async function saveLocalEnergy(snapshot: EnergySnapshot) {
+  await AsyncStorage.setItem(KEYS.energy, JSON.stringify(snapshot));
 }
 
 export async function saveLocalProfile(profile: Profile) {

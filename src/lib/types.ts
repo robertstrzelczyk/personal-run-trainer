@@ -17,6 +17,10 @@ export interface Profile {
   /** opcjonalna lokalizacja do pogody (z ostatniej aktywności z GPS) */
   lastLat?: number;
   lastLon?: number;
+  /** Z Garmin Connect — nie wpisuje się ręcznie. */
+  birthDate?: string;
+  heightCm?: number;
+  weightKg?: number;
 }
 
 /** Subiektywna ocena wysiłku po aktywności (osobno od sync Garmin). */

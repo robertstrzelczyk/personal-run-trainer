@@ -349,13 +349,10 @@ export default function SettingsScreen() {
 
         <Card delay={120}>
           <Subtitle>Profil treningowy</Subtitle>
-          <Field
-            testID="settings-age"
-            label="Wiek"
-            keyboardType="number-pad"
-            value={String(profile.age)}
-            onChangeText={(t) => setProfile({ ...profile, age: Number(t) || profile.age })}
-          />
+          <Muted>
+            Wiek, wzrost i waga przychodzą z Garmin Connect — zobaczysz je w zakładce Energia, bez
+            wpisywania.
+          </Muted>
           <ChipSelect
             testID="settings-sex"
             label="Płeć"

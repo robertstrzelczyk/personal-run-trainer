@@ -15,16 +15,10 @@ tags:
     id: "settings-screen"
 
 - scrollUntilVisible:
-    element:
-      id: "settings-age"
+    element: "Wiek, wzrost i waga przychodzą z Garmin Connect.*"
     direction: DOWN
     timeout: 10000
-
-- tapOn:
-    id: "settings-age"
-- eraseText
-- inputText: "32"
-- hideKeyboard
+- assertVisible: "Wiek, wzrost i waga przychodzą z Garmin Connect.*"
 
 - scrollUntilVisible:
     element:
@@ -74,6 +68,4 @@ tags:
 - assertVisible: "Zapisano"
 - tapOn: "OK"
 
-- assertVisible:
-    id: "settings-age"
-- assertVisible: "32"
+- assertVisible: "Wiek, wzrost i waga przychodzą z Garmin Connect.*"
