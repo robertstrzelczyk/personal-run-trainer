@@ -22,6 +22,7 @@ import {
   saveLocalFeedback,
   saveLocalLastSync,
   saveLocalEnergy,
+  clearLocalEnergy,
   saveLocalProfile,
   saveLocalRaces,
   saveLocalRuns,
@@ -80,6 +81,8 @@ interface AppStateValue {
   energyRefreshing: boolean;
   energyError: string | null;
   refreshEnergy: () => Promise<void>;
+  /** Kasuje zapisane dane z Garmina (waga, kalorie dnia) — wołane przy usuwaniu klucza. */
+  clearEnergy: () => Promise<void>;
   runSync: (options?: {
     days?: number;
     apiKey?: string;
@@ -317,6 +320,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const clearEnergy = useCallback(async () => {
+    setEnergy(null);
+    setEnergyError(null);
+    await clearLocalEnergy();
+  }, []);
+
   const tryAutoSync = useCallback(async () => {
     const current = stateRef.current;
     if (!shouldAutoSync(current.lastSync, current.autoSync)) return;
@@ -360,6 +369,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       energyRefreshing,
       energyError,
       refreshEnergy,
+      clearEnergy,
       refreshData,
       setProfileLocal,
       setRunsLocal,
@@ -399,6 +409,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       energyRefreshing,
       energyError,
       refreshEnergy,
+      clearEnergy,
       refreshData,
       setProfileLocal,
       setRunsLocal,

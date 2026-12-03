@@ -83,6 +83,11 @@ export async function saveLocalEnergy(snapshot: EnergySnapshot) {
   await AsyncStorage.setItem(KEYS.energy, JSON.stringify(snapshot));
 }
 
+/** Dane z Garmina (waga, tętno, kalorie) znikają z telefonu razem z kluczem. */
+export async function clearLocalEnergy() {
+  await AsyncStorage.removeItem(KEYS.energy);
+}
+
 export async function saveLocalProfile(profile: Profile) {
   await AsyncStorage.setItem(KEYS.profile, JSON.stringify(profile));
 }

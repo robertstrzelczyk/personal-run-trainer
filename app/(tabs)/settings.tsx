@@ -298,6 +298,7 @@ export default function SettingsScreen() {
               variant="danger"
               onPress={async () => {
                 await clearGarminApiKey();
+                await auth.clearEnergy();
                 setHasKey(false);
               }}
             />
