@@ -19,6 +19,7 @@ export default function TabLayout() {
         headerStyle: { backgroundColor: colors.bgElevated },
         headerTintColor: colors.text,
         headerTitleStyle: { fontFamily: fonts.display, fontSize: 22 },
+        tabBarLabelStyle: { fontSize: 11 },
         sceneStyle: { backgroundColor: colors.bg },
       }}
     >
@@ -46,6 +47,16 @@ export default function TabLayout() {
           title: "Biegi",
           tabBarIcon: ({ color }) => (
             <TabIcon name="list" color={typeof color === "string" ? color : colors.muted} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="energy"
+        options={{
+          title: "Energia",
+          tabBarButtonTestID: "tab-energy",
+          tabBarIcon: ({ color }) => (
+            <TabIcon name="fire" color={typeof color === "string" ? color : colors.muted} />
           ),
         }}
       />

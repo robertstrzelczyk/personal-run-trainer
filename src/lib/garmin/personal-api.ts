@@ -94,7 +94,15 @@ export interface GarminActivityItem {
   name?: string;
   distanceM?: number;
   durationS?: number;
+  /** kcal z listy aktywności, gdy Garmin je poda */
+  calories?: number;
   sport: "running" | "walking" | "cycling";
+}
+
+function finiteKcal(value: unknown): number | undefined {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  if (!isFinite(n) || n <= 0 || n > 20000) return undefined;
+  return Math.round(n);
 }
 
 function toIso(value: unknown): string | undefined {
@@ -148,6 +156,7 @@ async function listActivitiesByType(
         name: typeof raw.activityName === "string" ? raw.activityName : undefined,
         distanceM: typeof raw.distance === "number" ? raw.distance : undefined,
         durationS: typeof raw.duration === "number" ? raw.duration : undefined,
+        calories: finiteKcal(raw.calories),
         sport,
       });
     }
@@ -279,6 +288,39 @@ export async function fetchVo2Max(token: string, startDate: string, endDate: str
     }
   }
   return [...found.entries()].map(([date, value]) => ({ date, value }));
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function assertDay(value: string) {
+  if (!ISO_DAY.test(value)) throw new GarminHttpError(400, "Nieprawidłowa data");
+}
+
+/**
+ * Pomiary wagi w zakresie dat (waga w gramach, razem z BMI i składem ciała).
+ * Pusty zakres to HTTP 204 bez treści, czyli `null`.
+ */
+export async function fetchWeightRange(token: string, start: string, end: string): Promise<unknown> {
+  assertDay(start);
+  assertDay(end);
+  const res = await request(`/weight-service/weight/range/${start}/${end}?includeAll=true`, token);
+  return res.json().catch(() => null);
+}
+
+/** Podsumowania dni (`{ data: [...] }`); Garmin pozwala na zakres do roku. */
+export async function fetchDailySummaries(token: string, start: string, end: string): Promise<unknown> {
+  assertDay(start);
+  assertDay(end);
+  const qs = new URLSearchParams({ startDate: start, endDate: end });
+  const res = await request(`/usersummary-service/v2/dailysummaries?${qs}`, token);
+  return res.json().catch(() => null);
+}
+
+/** Wiek sprawnościowy i wiek w latach (`chronologicalAge`) — osobny zasób. */
+export async function fetchFitnessAge(token: string, date: string): Promise<unknown> {
+  assertDay(date);
+  const res = await request(`/fitnessage-service/fitnessage/v2/${date}`, token);
+  return res.json().catch(() => null);
 }
 
 export async function fetchHeartRateSettings(token: string) {

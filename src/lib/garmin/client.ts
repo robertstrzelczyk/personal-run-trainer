@@ -1,4 +1,6 @@
+import type { EnergySnapshot } from "../energy/model";
 import type { RunSummary } from "../types";
+import { fetchGarminEnergy } from "./fetch-energy";
 import { GarminHttpError, obtainToken } from "./personal-api";
 import { pause } from "./rate-limit";
 import { activitiesForDays, activityFromListItem, metricsForDays } from "./service";
@@ -21,6 +23,8 @@ export interface SyncResult {
   incomplete?: boolean;
   /** id aktywności pominiętych (np. nie-bieg) — nie pobieraj ponownie */
   ignoredIds?: string[];
+  /** profil ciała + podsumowanie kalorii z dzisiaj; brak nie przerywa syncu */
+  energy?: EnergySnapshot;
 }
 
 class ApiError extends Error {
@@ -52,6 +56,8 @@ export async function syncGarmin(options: {
   known: KnownRun[];
   ignoredIds?: string[];
   onProgress: (p: SyncProgress) => void;
+  /** Ostatni zapis Energii — braki z tego pobrania nie nadpisują dobrych danych. */
+  previousEnergy?: EnergySnapshot | null;
 }): Promise<SyncResult> {
   const { apiKey, days, known, onProgress } = options;
   const ignored = new Set(options.ignoredIds ?? []);
@@ -125,6 +131,14 @@ export async function syncGarmin(options: {
     warnings.push("Nie udało się pobrać metryk VO2/stref tętna.");
   }
 
+  let energy: EnergySnapshot | undefined;
+  try {
+    energy = await fetchGarminEnergy(token, new Date(), options.previousEnergy ?? null);
+  } catch (error) {
+    const reason = error instanceof Error && error.message ? ` (${error.message})` : "";
+    warnings.push(`Nie udało się pobrać profilu ciała i kalorii dnia${reason}.`);
+  }
+
   return {
     runs,
     vo2,
@@ -135,6 +149,7 @@ export async function syncGarmin(options: {
     warnings,
     incomplete: incomplete || failed > 0,
     ignoredIds: newIgnored,
+    energy,
   };
 }
 
