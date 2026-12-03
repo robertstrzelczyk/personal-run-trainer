@@ -5,10 +5,7 @@ tags:
 ---
 - launchApp:
     clearState: true
-- extendedWaitUntil:
-    visible:
-      id: "today-screen"
-    timeout: 15000
+- runFlow: shared/skip-onboarding.yaml
 
 - tapOn: "Ustawienia"
 - assertVisible:
@@ -70,10 +67,14 @@ tags:
 - tapOn:
     id: "settings-save-profile"
 
-# Alert: „Zapisano”
 - assertVisible: "Zapisano"
 - tapOn: "OK"
 
+- scrollUntilVisible:
+    element:
+      id: "settings-age"
+    direction: UP
+    timeout: 10000
 - assertVisible:
     id: "settings-age"
-- assertVisible: "32"
+- assertVisible: "Wiek, 32"
