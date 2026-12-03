@@ -3,20 +3,20 @@ import type { Profile, Sex } from "../types";
 /** Dzień bez treningu: BMR × ten współczynnik (lekka aktywność życia, bez jednostki). */
 export const REST_DAY_FACTOR = 1.2;
 
+/**
+ * Co Personal API naprawdę oddaje o ciele: wiek (z `fitnessage`), wagę z BMI i składem ciała
+ * (z `weight/range`). Płci, wzrostu i daty urodzenia nie ma — wzrost odtwarzamy z wagi i BMI,
+ * płeć bierzemy z ustawień.
+ */
 export interface BodyMetrics {
-  birthDate?: string;
   age?: number;
-  sex?: Sex;
+  /** Odtworzony z wagi i BMI Garmina (`heightFromBmi`), nie zmierzony. */
   heightCm?: number;
   weightKg?: number;
   weightDate?: string;
+  bmi?: number;
   bodyFatPct?: number;
   muscleKg?: number;
-  vo2MaxRunning?: number;
-  vo2MaxCycling?: number;
-  lactateThresholdHr?: number;
-  /** m/s */
-  lactateThresholdSpeedMps?: number;
   /** Wiek sprawnościowy z Garmina (`fitnessAge`), nie szacunek. */
   fitnessAge?: number;
 }
@@ -51,7 +51,6 @@ export interface DailyEnergy {
   spo2?: number;
   spo2Low?: number;
   respiration?: number;
-  sleepS?: number;
   workouts: DayWorkout[];
 }
 
@@ -59,6 +58,8 @@ export interface EnergySnapshot {
   fetchedAt: string;
   body: BodyMetrics;
   day: DailyEnergy;
+  /** Zasoby, których Garmin nie oddał przy ostatnim pobraniu (komunikaty po polsku). */
+  issues?: string[];
 }
 
 export interface EnergyBudget {
@@ -69,19 +70,6 @@ export interface EnergyBudget {
   eatWithoutWorkout: number;
   eatToday: number;
   hasWorkout: boolean;
-}
-
-export function ageFromBirthDate(iso: string, now = new Date()): number | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!match) return undefined;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  let age = now.getFullYear() - year;
-  const nowMonth = now.getMonth() + 1;
-  if (nowMonth < month || (nowMonth === month && now.getDate() < day)) age -= 1;
-  if (age < 10 || age > 100) return undefined;
-  return age;
 }
 
 export type BmiBand =
@@ -192,13 +180,14 @@ export function buildEnergyBudget(input: {
   };
 }
 
+/**
+ * Wiek i waga z Garmina trafiają do profilu. Wzrost zostaje ręczny: odtworzony z BMI
+ * jest tylko szacunkiem, więc nie nadpisuje tego, co wpisał użytkownik.
+ */
 export function applyBodyToProfile(profile: Profile, body: BodyMetrics): Profile {
   return {
     ...profile,
     ...(body.age !== undefined ? { age: body.age } : {}),
-    ...(body.sex !== undefined ? { sex: body.sex } : {}),
-    ...(body.birthDate !== undefined ? { birthDate: body.birthDate } : {}),
-    ...(body.heightCm !== undefined ? { heightCm: body.heightCm } : {}),
     ...(body.weightKg !== undefined ? { weightKg: body.weightKg } : {}),
   };
 }
@@ -212,27 +201,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+function section(row: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = row[key];
+  return isRecord(value) ? value : {};
+}
+
 function asKg(value: unknown): number | undefined {
   const n = num(value);
   if (n === undefined || n <= 0) return undefined;
+  // Garmin podaje wagę w gramach.
   const kg = n > 500 ? n / 1000 : n;
   if (kg < 30 || kg > 250) return undefined;
   return Math.round(kg * 10) / 10;
 }
 
-function asCm(value: unknown): number | undefined {
+function asMuscleKg(value: unknown): number | undefined {
   const n = num(value);
   if (n === undefined || n <= 0) return undefined;
-  const cm = n < 3 ? n * 100 : n;
-  if (cm < 120 || cm > 230) return undefined;
-  return Math.round(cm);
-}
-
-function asSex(value: unknown): Sex | undefined {
-  const s = String(value ?? "").toLowerCase();
-  if (s.startsWith("f")) return "female";
-  if (s.startsWith("m")) return "male";
-  return undefined;
+  const kg = n > 500 ? n / 1000 : n;
+  if (kg < 10 || kg > 120) return undefined;
+  return Math.round(kg * 10) / 10;
 }
 
 function asDate(value: unknown): string | undefined {
@@ -241,30 +229,11 @@ function asDate(value: unknown): string | undefined {
   return match?.[1];
 }
 
-function vo2(value: unknown): number | undefined {
-  const n = num(value);
-  if (n === undefined || n < 15 || n > 90) return undefined;
-  return Math.round(n * 10) / 10;
-}
-
-export function parseUserSettings(data: unknown, now = new Date()): BodyMetrics {
-  const root = isRecord(data) ? data : {};
-  const user = isRecord(root.userData) ? root.userData : root;
-  const birthDate = asDate(user.birthDate);
-  const age = birthDate ? ageFromBirthDate(birthDate, now) : undefined;
-  const speed = num(user.lactateThresholdSpeed);
-  return {
-    birthDate,
-    age,
-    sex: asSex(user.gender ?? user.sex),
-    heightCm: asCm(user.height),
-    weightKg: asKg(user.weight),
-    vo2MaxRunning: vo2(user.vo2MaxRunning),
-    vo2MaxCycling: vo2(user.vo2MaxCycling),
-    lactateThresholdHr: kcal(num(user.lactateThresholdHeartRate), 80, 220),
-    lactateThresholdSpeedMps:
-      speed !== undefined && speed > 1 && speed < 8 ? Math.round(speed * 100) / 100 : undefined,
-  };
+export interface FitnessAgeInfo {
+  /** Wiek sprawnościowy z Garmina. */
+  fitnessAge?: number;
+  /** Wiek w latach (`chronologicalAge`) — jedyne miejsce w Personal API, które go podaje. */
+  age?: number;
 }
 
 /**
@@ -273,16 +242,25 @@ export function parseUserSettings(data: unknown, now = new Date()): BodyMetrics 
  * Bierzemy najnowszy rekord, który ma `fitnessAge`. Brak pola albo
  * `invalidReason` bez liczby zostaje puste — nie liczymy wieku sami.
  */
-export function parseFitnessAge(data: unknown): number | undefined {
+export function parseFitnessAgeInfo(data: unknown): FitnessAgeInfo {
   const records = Array.isArray(data) ? data.filter(isRecord) : isRecord(data) ? [data] : [];
-  const ranked = records
+  const sorted = records
     .map((row) => ({
-      age: fitnessAgeYears(row.fitnessAge),
+      row,
       updated: typeof row.lastUpdated === "string" ? row.lastUpdated : "",
     }))
-    .filter((row): row is { age: number; updated: string } => row.age !== undefined)
     .sort((a, b) => a.updated.localeCompare(b.updated));
-  return ranked.at(-1)?.age;
+  const withFitness = sorted.filter((entry) => fitnessAgeYears(entry.row.fitnessAge) !== undefined);
+  const best = withFitness.at(-1) ?? sorted.at(-1);
+  if (!best) return {};
+  return {
+    fitnessAge: fitnessAgeYears(best.row.fitnessAge),
+    age: chronologicalYears(best.row.chronologicalAge),
+  };
+}
+
+export function parseFitnessAge(data: unknown): number | undefined {
+  return parseFitnessAgeInfo(data).fitnessAge;
 }
 
 function fitnessAgeYears(value: unknown): number | undefined {
@@ -291,65 +269,127 @@ function fitnessAgeYears(value: unknown): number | undefined {
   return Math.round(n * 10) / 10;
 }
 
-export function parseLatestWeight(data: unknown): Pick<
-  BodyMetrics,
-  "weightKg" | "weightDate" | "bodyFatPct" | "muscleKg"
-> {
-  const root = isRecord(data) ? data : {};
-  const dateWeight = Array.isArray(root.dateWeightList) ? root.dateWeightList[0] : undefined;
-  const row = isRecord(dateWeight) ? dateWeight : root;
-  const fat = num(row.bodyFat ?? row.bodyFatPercentage);
+function chronologicalYears(value: unknown): number | undefined {
+  const n = num(value);
+  if (n === undefined || n < 10 || n > 100) return undefined;
+  return Math.floor(n);
+}
+
+export interface WeightReading {
+  weightKg?: number;
+  weightDate?: string;
+  bodyFatPct?: number;
+  muscleKg?: number;
+  /** BMI policzone przez Garmin — z niego da się odtworzyć wzrost. */
+  bmi?: number;
+}
+
+function weightFromEntry(entry: Record<string, unknown>): WeightReading {
+  const fat = num(entry.bodyFat);
+  const bmi = num(entry.bmi);
   return {
-    weightKg: asKg(row.weight ?? row.weightInGrams),
-    weightDate: asDate(row.calendarDate ?? row.date ?? row.sampleDate),
+    weightKg: asKg(entry.weight),
+    weightDate: asDate(entry.calendarDate) ?? asDate(entry.date),
     bodyFatPct: fat !== undefined && fat > 3 && fat < 60 ? Math.round(fat * 10) / 10 : undefined,
-    muscleKg: asKg(row.muscleMass ?? row.muscleMassInGrams),
+    muscleKg: asMuscleKg(entry.muscleMass),
+    bmi: bmi !== undefined && bmi >= 10 && bmi <= 80 ? bmi : undefined,
   };
 }
 
+/**
+ * Odpowiedź `GET /weight-service/weight/range/{start}/{end}?includeAll=true`:
+ * `dailyWeightSummaries[]` z `latestWeight` (waga w gramach) i `allWeightMetrics[]`.
+ * Bierzemy ostatni dzień, w którym jest jakikolwiek pomiar wagi.
+ */
+export function parseWeightRange(data: unknown): WeightReading {
+  const root = isRecord(data) ? data : {};
+  const days = Array.isArray(root.dailyWeightSummaries)
+    ? root.dailyWeightSummaries.filter(isRecord)
+    : [];
+  const ordered = [...days].sort((a, b) =>
+    String(a.summaryDate ?? "").localeCompare(String(b.summaryDate ?? "")),
+  );
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const day = ordered[i];
+    const all = Array.isArray(day.allWeightMetrics) ? day.allWeightMetrics.filter(isRecord) : [];
+    const candidates = [day.latestWeight, all.at(-1)].filter(isRecord);
+    for (const candidate of candidates) {
+      const reading = weightFromEntry(candidate);
+      if (reading.weightKg !== undefined) {
+        return { ...reading, weightDate: reading.weightDate ?? asDate(day.summaryDate) };
+      }
+    }
+  }
+  return {};
+}
+
+/**
+ * Personal API nie podaje wzrostu. Garmin liczy BMI ze swojego wzrostu, więc
+ * z wagi i BMI da się go odtworzyć (błąd rzędu 1 cm przy BMI z jednym miejscem po przecinku).
+ */
+export function heightFromBmi(weightKg?: number, bmi?: number): number | undefined {
+  if (weightKg === undefined || bmi === undefined) return undefined;
+  if (!(weightKg > 0) || !(bmi > 0)) return undefined;
+  const cm = Math.round(Math.sqrt(weightKg / bmi) * 100);
+  return cm >= 120 && cm <= 230 ? cm : undefined;
+}
+
+/** `{ data: [...] }` (Personal API v2), goła lista albo pojedynczy obiekt. */
 function recordsOf(data: unknown): Record<string, unknown>[] {
   if (Array.isArray(data)) return data.filter(isRecord);
   if (!isRecord(data)) return [];
-  for (const key of ["dailySummaries", "summaries", "items"]) {
+  for (const key of ["data", "dailySummaries", "summaries", "items"]) {
     if (Array.isArray(data[key])) return (data[key] as unknown[]).filter(isRecord);
   }
   return [data];
 }
 
+/**
+ * Podsumowanie dnia z `GET /usersummary-service/v2/dailysummaries`.
+ * Wartości są zagnieżdżone w sekcjach: `calories`, `heartRate`, `stress`, `bodyBattery`,
+ * `movement`, `intensityMinutes`, `pulseOx`, `respiration`.
+ */
 export function parseDailySummary(data: unknown, date: string): DailyEnergy {
   const rows = recordsOf(data);
   const row =
-    rows.find((item) => asDate(item.calendarDate ?? item.date) === date) ??
-    rows[rows.length - 1] ??
-    {};
-  const moderate = num(row.moderateIntensityMinutes);
-  const vigorous = num(row.vigorousIntensityMinutes);
+    rows.find((item) => asDate(item.calendarDate) === date) ?? rows[rows.length - 1] ?? {};
+  const calories = section(row, "calories");
+  const heart = section(row, "heartRate");
+  const stress = section(row, "stress");
+  const battery = section(row, "bodyBattery");
+  const movement = section(row, "movement");
+  const steps = section(movement, "steps");
+  const floors = section(movement, "floorsAscended");
+  const intensity = section(row, "intensityMinutes");
+  const pulseOx = section(row, "pulseOx");
+  const breathing = section(row, "respiration");
+  const moderate = num(intensity.moderate);
+  const vigorous = num(intensity.vigorous);
   return {
-    date: asDate(row.calendarDate ?? row.date) ?? date,
-    bmrKcal: kcal(num(row.bmrKilocalories), 800, 4500),
-    activeKcal: kcal(num(row.activeKilocalories), 0, 8000),
-    totalKcal: kcal(num(row.totalKilocalories), 0, 12000),
-    consumedKcal: kcal(num(row.consumedKilocalories), 0, 12000),
-    steps: positiveInt(row.totalSteps, 200000),
-    stepGoal: positiveInt(row.dailyStepGoal, 100000),
-    distanceM: positiveInt(row.totalDistanceMeters, 200000),
-    restingHr: kcal(num(row.restingHeartRate), 30, 120),
-    minHr: kcal(num(row.minHeartRate), 30, 220),
-    maxHr: kcal(num(row.maxHeartRate), 40, 230),
-    stressAvg: kcal(num(row.averageStressLevel), 1, 100),
-    stressMax: kcal(num(row.maxStressLevel), 1, 100),
-    bodyBatteryHigh: kcal(num(row.bodyBatteryHighestValue), 1, 100),
-    bodyBatteryLow: kcal(num(row.bodyBatteryLowestValue), 1, 100),
-    bodyBatteryCharged: kcal(num(row.bodyBatteryChargedValue), 0, 100),
-    bodyBatteryDrained: kcal(num(row.bodyBatteryDrainedValue), 0, 100),
+    date: asDate(row.calendarDate) ?? date,
+    bmrKcal: kcal(num(calories.burnedResting), 800, 4500),
+    activeKcal: kcal(num(calories.burnedActive), 0, 8000),
+    totalKcal: kcal(num(calories.burnedTotal), 0, 12000),
+    consumedKcal: kcal(num(calories.consumedValue), 0, 12000),
+    steps: positiveInt(steps.value, 200000),
+    stepGoal: positiveInt(steps.goal, 100000),
+    distanceM: positiveInt(steps.distanceInMeters, 200000),
+    restingHr: kcal(num(heart.restingValue), 30, 120),
+    minHr: kcal(num(heart.minValue), 30, 220),
+    maxHr: kcal(num(heart.maxValue), 40, 230),
+    stressAvg: kcal(num(stress.avgLevel), 1, 100),
+    stressMax: kcal(num(stress.maxLevel), 1, 100),
+    bodyBatteryHigh: kcal(num(battery.maxValue), 1, 100),
+    bodyBatteryLow: kcal(num(battery.minValue), 1, 100),
+    bodyBatteryCharged: kcal(num(battery.chargedValue), 0, 100),
+    bodyBatteryDrained: kcal(num(battery.drainedValue), 0, 100),
     moderateMin: moderate !== undefined && moderate >= 0 ? Math.round(moderate) : undefined,
     vigorousMin: vigorous !== undefined && vigorous >= 0 ? Math.round(vigorous) : undefined,
-    intensityGoal: positiveInt(row.intensityMinutesGoal, 500),
-    floors: positiveInt(row.floorsAscended, 500),
-    spo2: kcal(num(row.averageSpo2), 70, 100),
-    spo2Low: kcal(num(row.lowestSpo2), 70, 100),
-    respiration: kcal(num(row.avgWakingRespirationValue), 5, 40),
-    sleepS: positiveInt(row.sleepingSeconds, 24 * 3600),
+    intensityGoal: positiveInt(intensity.goal, 500),
+    floors: positiveInt(floors.value, 500),
+    spo2: kcal(num(pulseOx.avgValue), 70, 100),
+    spo2Low: kcal(num(pulseOx.minValue), 70, 100),
+    respiration: kcal(num(breathing.avgValue), 5, 40),
     workouts: [],
   };
 }

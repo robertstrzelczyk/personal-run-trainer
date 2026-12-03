@@ -17,9 +17,9 @@ export interface Profile {
   /** opcjonalna lokalizacja do pogody (z ostatniej aktywności z GPS) */
   lastLat?: number;
   lastLon?: number;
-  /** Z Garmin Connect — nie wpisuje się ręcznie. */
-  birthDate?: string;
+  /** Wzrost wpisuje się ręcznie w Ustawieniach (Personal API Garmin go nie oddaje). */
   heightCm?: number;
+  /** Z Garmin Connect (ostatni pomiar wagi). */
   weightKg?: number;
 }
 

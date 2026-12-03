@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { Button, Card, Muted, Screen, Subtitle, Title } from "@/src/components/ui";
 import { toIsoLocal } from "@/src/lib/analytics/load";
-import { formatMinutes, formatPace } from "@/src/lib/analytics/physiology";
 import { bodyMassIndex, buildEnergyBudget } from "@/src/lib/energy/model";
 import { useAuth } from "@/src/lib/auth-context";
 import { colors, fonts } from "@/src/theme";
@@ -36,11 +35,14 @@ export default function EnergyScreen() {
   }, []);
 
   const latestVo2 = [...vo2].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-  const runningVo2 = body?.vo2MaxRunning ?? latestVo2?.value;
+  const runningVo2 = latestVo2?.value;
+  // Wzrost wpisany ręcznie wygrywa. Ten z BMI Garmina to tylko szacunek.
+  const heightCm = profile.heightCm ?? body?.heightCm;
+  const heightEstimated = profile.heightCm === undefined && body?.heightCm !== undefined;
   const budget = buildEnergyBudget({
-    sex: body?.sex ?? profile.sex,
+    sex: profile.sex,
     age: body?.age ?? profile.age,
-    heightCm: body?.heightCm ?? profile.heightCm,
+    heightCm,
     weightKg: body?.weightKg ?? profile.weightKg,
     bmrKcal: day?.bmrKcal,
     activeKcal: day?.activeKcal,
@@ -48,7 +50,7 @@ export default function EnergyScreen() {
     workoutCount: day?.workouts.length,
   });
   const workoutKcal = day?.workouts.reduce((sum, workout) => sum + (workout.kcal ?? 0), 0) ?? 0;
-  const bmi = bodyMassIndex(body?.weightKg, body?.heightCm);
+  const bmi = bodyMassIndex(body?.weightKg ?? profile.weightKg, heightCm);
   const intensity =
     day?.moderateMin !== undefined || day?.vigorousMin !== undefined
       ? (day.moderateMin ?? 0) + (day.vigorousMin ?? 0)
@@ -60,8 +62,8 @@ export default function EnergyScreen() {
         <Card accent>
           <Title>Energia</Title>
           <Muted>
-            Wiek, wzrost i waga schodzą z Garmin Connect. Budżet mówi, ile zjeść, żeby utrzymać wagę —
-            bez treningu i po doliczeniu dzisiejszej jednostki.
+            Wiek, waga i kalorie dnia schodzą z Garmin Connect, wzrost i płeć ustawiasz w Ustawieniach.
+            Budżet mówi, ile zjeść, żeby utrzymać wagę — bez treningu i po doliczeniu dzisiejszej jednostki.
           </Muted>
         </Card>
 
@@ -82,14 +84,28 @@ export default function EnergyScreen() {
                 {`${
                   budget.bmrSource === "garmin"
                     ? "Spoczynkowe kcal z zegarka."
-                    : "Spoczynkowe kcal ze wzoru Mifflina, z wieku, wzrostu i wagi z Garmina."
+                    : "Spoczynkowe kcal ze wzoru Mifflina, z wieku i wagi z Garmina oraz wzrostu i płci z profilu."
                 } Dzień bez treningu to spoczynkowe × 1,2 plus ruch poza jednostką.`}
               </Muted>
             </>
           ) : (
-            <Muted>Po synchronizacji Garmina pojawią się waga, wzrost i budżet.</Muted>
+            <Muted>
+              Budżet wymaga wzrostu, wagi i wieku. Uzupełnij wzrost w Ustawieniach, a wagę i wiek pobierz z Garmina.
+            </Muted>
           )}
-          {energyError ? <Muted>{energyError}</Muted> : null}
+          {energyError ? (
+            <View testID="energy-error">
+              <Muted>{energyError}</Muted>
+            </View>
+          ) : null}
+          {energy?.issues?.length ? (
+            <View testID="energy-issues" style={{ gap: 4 }}>
+              <Muted>Garmin nie oddał części danych (zostają poprzednie wartości):</Muted>
+              {energy.issues.map((text) => (
+                <Muted key={text}>{`• ${text}`}</Muted>
+              ))}
+            </View>
+          ) : null}
           <Button
             testID="energy-refresh"
             title={energyRefreshing ? "Pobieram z Garmina…" : "Odśwież z Garmina"}
@@ -132,7 +148,10 @@ export default function EnergyScreen() {
                 : "—"
             }
           />
-          <Row label="Wzrost" value={body?.heightCm !== undefined ? `${body.heightCm} cm` : "—"} />
+          <Row
+            label="Wzrost"
+            value={heightCm !== undefined ? `${heightCm} cm${heightEstimated ? " · z BMI Garmina" : ""}` : "—"}
+          />
           <Row
             label="Waga"
             value={
@@ -149,7 +168,7 @@ export default function EnergyScreen() {
                 : "—"
             }
           />
-          <Row label="Płeć" value={body?.sex === "female" ? "kobieta" : body?.sex === "male" ? "mężczyzna" : "—"} />
+          <Row label="Płeć (profil)" value={profile.sex === "female" ? "kobieta" : profile.sex === "male" ? "mężczyzna" : "—"} />
           {body?.bodyFatPct !== undefined ? (
             <Row label="Tłuszcz" value={`${body.bodyFatPct.toLocaleString("pl-PL")} %`} />
           ) : null}
@@ -164,18 +183,11 @@ export default function EnergyScreen() {
             label="VO2max bieg"
             value={runningVo2 !== undefined ? runningVo2.toFixed(1) : "—"}
           />
-          {body?.vo2MaxCycling !== undefined ? (
-            <Row label="VO2max rower" value={body.vo2MaxCycling.toFixed(1)} />
-          ) : null}
-          {body?.lactateThresholdHr !== undefined ? (
-            <Row label="Próg tętna" value={`${body.lactateThresholdHr} ud./min`} />
-          ) : null}
-          {body?.lactateThresholdSpeedMps !== undefined ? (
-            <Row label="Tempo progu" value={`${formatPace(1000 / body.lactateThresholdSpeedMps)}/km`} />
-          ) : null}
-          {latestVo2 && body?.vo2MaxRunning === undefined ? (
+          {latestVo2 ? (
             <Muted>{`Ostatni pomiar VO2 z synchronizacji: ${latestVo2.date}.`}</Muted>
-          ) : null}
+          ) : (
+            <Muted>Personal API Garmina nie udostępnia VO2max. Wartość pojawi się, jeśli jest w aktywnościach.</Muted>
+          )}
         </Card>
 
         {day ? (
@@ -224,7 +236,6 @@ export default function EnergyScreen() {
               <Row label="SpO2" value={day.spo2Low !== undefined ? `${day.spo2}% (min ${day.spo2Low})` : `${day.spo2}%`} />
             ) : null}
             {day.respiration !== undefined ? <Row label="Oddech" value={`${day.respiration}/min`} /> : null}
-            {day.sleepS !== undefined ? <Row label="Sen" value={formatMinutes(day.sleepS)} /> : null}
             <Muted>{`Dane z ${day.date}. Odśwież po treningu, żeby doliczyć jego kalorie.`}</Muted>
           </Card>
         ) : null}

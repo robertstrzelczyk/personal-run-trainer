@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Profile } from "../types";
 import {
-  ageFromBirthDate,
   applyBodyToProfile,
   bodyMassIndex,
   buildEnergyBudget,
+  heightFromBmi,
   mifflinStJeor,
   parseDailySummary,
   parseFitnessAge,
-  parseLatestWeight,
-  parseUserSettings,
+  parseFitnessAgeInfo,
+  parseWeightRange,
 } from "./model";
 
 const profile: Profile = {
@@ -22,11 +22,6 @@ const profile: Profile = {
 };
 
 describe("energy budget", () => {
-  it("counts age from a birthday that has not happened yet this year", () => {
-    expect(ageFromBirthDate("1990-12-15", new Date("2026-06-01T12:00:00"))).toBe(35);
-    expect(ageFromBirthDate("1990-01-15", new Date("2026-06-01T12:00:00"))).toBe(36);
-  });
-
   it("uses Mifflin–St Jeor", () => {
     expect(mifflinStJeor("male", 80, 180, 30)).toBe(1780);
     expect(mifflinStJeor("female", 60, 165, 30)).toBe(1320);
@@ -105,86 +100,94 @@ describe("body mass index", () => {
   });
 });
 
+
 describe("garmin parsers", () => {
-  it("reads profile biometrics in grams and centimeters", () => {
-    const body = parseUserSettings(
-      {
-        userData: {
-          gender: "MALE",
-          weight: 79800,
-          height: 182,
-          birthDate: "1990-01-15",
-          vo2MaxRunning: 52.4,
-          vo2MaxCycling: 48,
-          lactateThresholdHeartRate: 168,
-          lactateThresholdSpeed: 3.7,
-        },
-      },
-      new Date("2026-06-01T12:00:00"),
-    );
-    expect(body.sex).toBe("male");
-    expect(body.weightKg).toBe(79.8);
-    expect(body.heightCm).toBe(182);
-    expect(body.age).toBe(36);
-    expect(body.vo2MaxRunning).toBe(52.4);
-    expect(body.lactateThresholdHr).toBe(168);
-    expect(body.lactateThresholdSpeedMps).toBe(3.7);
-  });
-
-  it("prefers the latest weigh-in over the profile weight", () => {
-    const weight = parseLatestWeight({
-      calendarDate: "2026-06-01",
-      weight: 75250,
-      bodyFat: 14.2,
-      muscleMass: 35000,
-    });
-    expect(weight.weightKg).toBe(75.3);
-    expect(weight.bodyFatPct).toBe(14.2);
-    expect(weight.muscleKg).toBe(35);
-  });
-
-  it("maps the daily summary used for the food budget", () => {
-    const day = parseDailySummary(
-      [
+  it("reads the latest weigh-in from weight/range (grams, BMI, body composition)", () => {
+    const reading = parseWeightRange({
+      dailyWeightSummaries: [
+        { summaryDate: "2026-05-20", latestWeight: { calendarDate: "2026-05-20", weight: 81000, bmi: 25 } },
         {
-          calendarDate: "2026-06-01",
-          bmrKilocalories: 1750,
-          activeKilocalories: 640,
-          totalKilocalories: 2390,
-          totalSteps: 11200,
-          dailyStepGoal: 10000,
-          restingHeartRate: 48,
-          averageStressLevel: 28,
-          bodyBatteryHighestValue: 92,
-          bodyBatteryLowestValue: 24,
-          moderateIntensityMinutes: 30,
-          vigorousIntensityMinutes: 18,
-          averageSpo2: 96,
-          avgWakingRespirationValue: 14,
-          sleepingSeconds: 7.5 * 3600,
-          floorsAscended: 12,
+          summaryDate: "2026-06-01",
+          latestWeight: {
+            calendarDate: "2026-06-01",
+            weight: 75250,
+            bmi: 23.2,
+            bodyFat: 14.2,
+            muscleMass: 35000,
+          },
         },
       ],
+    });
+    expect(reading.weightKg).toBe(75.3);
+    expect(reading.weightDate).toBe("2026-06-01");
+    expect(reading.bmi).toBe(23.2);
+    expect(reading.bodyFatPct).toBe(14.2);
+    expect(reading.muscleKg).toBe(35);
+  });
+
+  it("gives an empty reading for no weigh-ins, 204 bodies and junk", () => {
+    expect(parseWeightRange(null)).toEqual({});
+    expect(parseWeightRange({ dailyWeightSummaries: [] })).toEqual({});
+    expect(parseWeightRange({ dailyWeightSummaries: [{ summaryDate: "2026-06-01", latestWeight: { weight: 5 } }] })).toEqual({});
+  });
+
+  it("rebuilds height from weight and BMI", () => {
+    expect(heightFromBmi(75.3, 23.2)).toBe(180);
+    expect(heightFromBmi(undefined, 23.2)).toBeUndefined();
+    expect(heightFromBmi(75, 0)).toBeUndefined();
+    expect(heightFromBmi(200, 10)).toBeUndefined();
+  });
+
+  it("maps the nested v2 daily summary used for the food budget", () => {
+    const day = parseDailySummary(
+      {
+        data: [
+          {
+            calendarDate: "2026-06-01",
+            calories: { burnedResting: 1750, burnedActive: 640, burnedTotal: 2390, consumedValue: 1800 },
+            heartRate: { restingValue: 48, minValue: 44, maxValue: 171 },
+            stress: { avgLevel: 28, maxLevel: 80 },
+            bodyBattery: { maxValue: 92, minValue: 24 },
+            movement: {
+              steps: { value: 11200, goal: 10000, distanceInMeters: 8800 },
+              floorsAscended: { value: 12 },
+            },
+            intensityMinutes: { moderate: 30, vigorous: 18, goal: 150 },
+            pulseOx: { avgValue: 96, minValue: 91 },
+            respiration: { avgValue: 14 },
+          },
+        ],
+      },
       "2026-06-01",
     );
     expect(day.bmrKcal).toBe(1750);
     expect(day.activeKcal).toBe(640);
+    expect(day.totalKcal).toBe(2390);
     expect(day.steps).toBe(11200);
+    expect(day.stepGoal).toBe(10000);
     expect(day.restingHr).toBe(48);
     expect(day.bodyBatteryHigh).toBe(92);
-    expect(day.sleepS).toBe(27000);
+    expect(day.moderateMin).toBe(30);
+    expect(day.floors).toBe(12);
     expect(day.spo2).toBe(96);
   });
 
-  it("reads Garmin fitness age and ignores a payload that has none", () => {
-    const age = parseFitnessAge({
+  it("keeps an unknown day empty instead of inventing numbers", () => {
+    const day = parseDailySummary(null, "2026-06-01");
+    expect(day.date).toBe("2026-06-01");
+    expect(day.bmrKcal).toBeUndefined();
+    expect(day.workouts).toEqual([]);
+  });
+
+  it("reads Garmin fitness age and chronological age, ignoring a payload that has none", () => {
+    const payload = {
       chronologicalAge: 40,
       fitnessAge: 36.80077974458017,
       achievableFitnessAge: 34.50438558682689,
-      previousFitnessAge: 36.86194817157543,
       lastUpdated: "2025-05-25T00:00:00.0",
-    });
-    expect(age).toBe(36.8);
+    };
+    expect(parseFitnessAge(payload)).toBe(36.8);
+    expect(parseFitnessAgeInfo(payload)).toEqual({ fitnessAge: 36.8, age: 40 });
     expect(parseFitnessAge({ invalidReason: "USER_UNDER_AGE" })).toBeUndefined();
     expect(
       parseFitnessAge([
@@ -196,17 +199,14 @@ describe("garmin parsers", () => {
 });
 
 describe("applyBodyToProfile", () => {
-  it("fills age, size and sex from Garmin without touching the goal", () => {
-    const next = applyBodyToProfile(profile, {
-      age: 36,
-      sex: "male",
-      birthDate: "1990-01-15",
-      heightCm: 182,
-      weightKg: 79.8,
-    });
+  it("fills age and weight from Garmin but keeps the manual height and the goal", () => {
+    const next = applyBodyToProfile(
+      { ...profile, heightCm: 185 },
+      { age: 36, heightCm: 182, weightKg: 79.8 },
+    );
     expect(next.age).toBe(36);
-    expect(next.heightCm).toBe(182);
     expect(next.weightKg).toBe(79.8);
+    expect(next.heightCm).toBe(185);
     expect(next.goal).toBe("10k");
   });
 });

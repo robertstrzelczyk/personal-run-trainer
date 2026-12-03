@@ -290,26 +290,35 @@ export async function fetchVo2Max(token: string, startDate: string, endDate: str
   return [...found.entries()].map(([date, value]) => ({ date, value }));
 }
 
-export async function fetchUserSettings(token: string): Promise<unknown> {
-  const res = await request("/userprofile-service/userprofile/user-settings", token);
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function assertDay(value: string) {
+  if (!ISO_DAY.test(value)) throw new GarminHttpError(400, "Nieprawidłowa data");
+}
+
+/**
+ * Pomiary wagi w zakresie dat (waga w gramach, razem z BMI i składem ciała).
+ * Pusty zakres to HTTP 204 bez treści, czyli `null`.
+ */
+export async function fetchWeightRange(token: string, start: string, end: string): Promise<unknown> {
+  assertDay(start);
+  assertDay(end);
+  const res = await request(`/weight-service/weight/range/${start}/${end}?includeAll=true`, token);
   return res.json().catch(() => null);
 }
 
-export async function fetchLatestWeight(token: string, date: string): Promise<unknown> {
-  const qs = new URLSearchParams({ date, ignorePriority: "true" });
-  const res = await request(`/weight-service/weight/latest?${qs}`, token);
-  return res.json().catch(() => null);
-}
-
+/** Podsumowania dni (`{ data: [...] }`); Garmin pozwala na zakres do roku. */
 export async function fetchDailySummaries(token: string, start: string, end: string): Promise<unknown> {
+  assertDay(start);
+  assertDay(end);
   const qs = new URLSearchParams({ startDate: start, endDate: end });
   const res = await request(`/usersummary-service/v2/dailysummaries?${qs}`, token);
   return res.json().catch(() => null);
 }
 
-/** Wiek sprawnościowy. Osobny zasób, nie ma go w user-settings ani w podsumowaniu dnia. */
+/** Wiek sprawnościowy i wiek w latach (`chronologicalAge`) — osobny zasób. */
 export async function fetchFitnessAge(token: string, date: string): Promise<unknown> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new GarminHttpError(400, "Nieprawidłowa data");
+  assertDay(date);
   const res = await request(`/fitnessage-service/fitnessage/v2/${date}`, token);
   return res.json().catch(() => null);
 }

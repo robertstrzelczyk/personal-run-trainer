@@ -129,8 +129,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     feedback,
     lastSync,
     autoSync,
+    energy,
   });
-  stateRef.current = { profile, runs, vo2, races, feedback, lastSync, autoSync };
+  stateRef.current = { profile, runs, vo2, races, feedback, lastSync, autoSync, energy };
 
   const refreshData = useCallback(async () => {
     const local = await loadLocalState();
@@ -239,6 +240,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           known: snapshot.runs.map((r) => ({ id: r.id, startTime: r.startTime })),
           ignoredIds,
           onProgress: setSyncProgress,
+          previousEnergy: snapshot.energy,
         });
         // Po długim syncu bierz najnowszy stan (edycje profilu w trakcie)
         const latest = stateRef.current;
@@ -302,7 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setEnergyError(null);
     try {
       const token = await obtainToken(key);
-      const snapshot = await fetchGarminEnergy(token);
+      const snapshot = await fetchGarminEnergy(token, new Date(), stateRef.current.energy);
       const next = applyBodyToProfile(stateRef.current.profile, snapshot.body);
       setProfile(next);
       setEnergy(snapshot);

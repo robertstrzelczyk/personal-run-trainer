@@ -350,8 +350,8 @@ export default function SettingsScreen() {
         <Card delay={120}>
           <Subtitle>Profil treningowy</Subtitle>
           <Muted>
-            Wiek, wzrost i waga przychodzą z Garmin Connect — zobaczysz je w zakładce Energia, bez
-            wpisywania.
+            Wiek i waga przychodzą z Garmin Connect (zakładka Energia). Personal API nie oddaje płci
+            ani wzrostu, więc te dwie wartości ustawiasz tutaj.
           </Muted>
           <ChipSelect
             testID="settings-sex"
@@ -359,6 +359,16 @@ export default function SettingsScreen() {
             value={profile.sex}
             options={SEX_OPTIONS}
             onChange={(sex: Sex) => setProfile({ ...profile, sex })}
+          />
+          <Field
+            testID="settings-height"
+            label="Wzrost (cm)"
+            keyboardType="number-pad"
+            value={profile.heightCm !== undefined ? String(profile.heightCm) : ""}
+            onChangeText={(t) => {
+              const digits = t.replace(/\D/g, "").slice(0, 3);
+              setProfile({ ...profile, heightCm: digits ? Math.min(Number(digits), 250) : undefined });
+            }}
           />
           <Field
             testID="settings-max-hr"
