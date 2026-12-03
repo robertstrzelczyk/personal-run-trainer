@@ -16,6 +16,7 @@ import {
   ToggleRow,
 } from "@/src/components/ui";
 import { clearGarminApiKey, getGarminApiKey, setGarminApiKey } from "@/src/lib/garmin-key";
+import { clearTokenCache } from "@/src/lib/garmin/personal-api";
 import { AUTO_SYNC_HOURS } from "@/src/lib/garmin/apply-sync";
 import type { SyncProgress } from "@/src/lib/garmin/client";
 import { useAuth } from "@/src/lib/auth-context";
@@ -302,6 +303,7 @@ export default function SettingsScreen() {
               variant="danger"
               onPress={async () => {
                 await clearGarminApiKey();
+                clearTokenCache();
                 setHasKey(false);
               }}
             />
