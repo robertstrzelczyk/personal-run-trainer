@@ -25,6 +25,25 @@ function baseUrl() {
 
 const TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{10,8192}$/;
 
+type CachedToken = { key: string; token: string; expMs: number };
+let tokenCache: CachedToken | null = null;
+
+function clearTokenCache() {
+  tokenCache = null;
+}
+
+function jwtExpMs(token: string): number | undefined {
+  const payload = token.split(".")[1];
+  if (!payload) return undefined;
+  try {
+    const padded = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const json = JSON.parse(atob(padded)) as { exp?: unknown };
+    return typeof json.exp === "number" ? json.exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function assertToken(token: unknown): string {
   if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
     throw new GarminHttpError(400, "Nieprawidłowy token dostępu");
@@ -38,19 +57,39 @@ function explain(status: number): string {
   }
   if (status === 429) return "Garmin ogranicza liczbę zapytań. Spróbuj ponownie za kilka minut.";
   if (status === 404) return "Nie znaleziono danych w Garmin Connect.";
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return `Garmin nie zdążył odpowiedzieć (${status}). Spróbuj ponownie za minutę. Dłuższą historię zaciągaj od 90 dni.`;
+  }
   return `Garmin odpowiedział błędem ${status}.`;
 }
 
-async function request(path: string, token: string, accept = "application/json") {
+/** 500: za dużo wyników w oknie. 503/504: bramka nie wyrabia na szerokim zakresie. */
+export function shouldSplitActivityWindow(status: number, spanDays: number): boolean {
+  if (spanDays <= 1) return false;
+  if (status === 500) return true;
+  if (status === 503 || status === 504) return spanDays > 7;
+  return false;
+}
+
+async function request(
+  path: string,
+  token: string,
+  accept = "application/json",
+  timeoutMs = 25_000,
+) {
   return withRetry429(async () => {
     let res: Response;
     try {
       res = await garminHttp(`${baseUrl()}${path}`, {
         headers: { Authorization: `Bearer ${token}`, Accept: accept },
+        timeoutMs,
       });
-    } catch {
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      if (aborted) throw new GarminHttpError(504, explain(504));
       throw new GarminHttpError(502, "Nie udało się połączyć z Garmin Connect.");
     }
+    if (res.status === 401) clearTokenCache();
     if (!res.ok) throw new GarminHttpError(res.status, explain(res.status));
     return res;
   });
@@ -60,7 +99,11 @@ export async function obtainToken(apiKey: string): Promise<string> {
   if (!/^[\x21-\x7e]{8,512}$/.test(apiKey)) {
     throw new GarminHttpError(400, "Klucz API ma nieprawidłowy format");
   }
-  return withRetry429(async () => {
+  const cached = tokenCache;
+  if (cached && cached.key === apiKey && cached.expMs - Date.now() > 5 * 60 * 1000) {
+    return cached.token;
+  }
+  const token = await withRetry429(async () => {
     let res: Response;
     try {
       res = await garminHttp(
@@ -68,24 +111,30 @@ export async function obtainToken(apiKey: string): Promise<string> {
         {
           method: "POST",
           headers: { Authorization: `ApiKey ${apiKey}` },
+          timeoutMs: 25_000,
         },
       );
-    } catch {
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      if (aborted) throw new GarminHttpError(504, explain(504));
       throw new GarminHttpError(502, "Nie udało się połączyć z Garmin Connect.");
     }
     if (!res.ok) throw new GarminHttpError(res.status, explain(res.status));
     const text = (await res.text()).trim();
-    let token = text.replace(/^"|"$/g, "");
+    let access = text.replace(/^"|"$/g, "");
     if (text.startsWith("{")) {
       try {
         const json = JSON.parse(text) as Record<string, unknown>;
-        token = String(json.access_token ?? json.accessToken ?? json.token ?? "");
+        access = String(json.access_token ?? json.accessToken ?? json.token ?? "");
       } catch {
         throw new GarminHttpError(502, "Garmin zwrócił nieprawidłową odpowiedź tokenu.");
       }
     }
-    return assertToken(token);
+    return assertToken(access);
   });
+  const expMs = jwtExpMs(token) ?? Date.now() + 12 * 60 * 60 * 1000;
+  tokenCache = { key: apiKey, token, expMs };
+  return token;
 }
 
 export interface GarminActivityItem {
@@ -205,13 +254,13 @@ export async function listRunningActivities(
         if (!byId.has(item.id)) byId.set(item.id, item);
       }
     } catch (error) {
-      if (!(error instanceof GarminHttpError) || error.status !== 500) throw error;
+      if (!(error instanceof GarminHttpError)) throw error;
       const span = daysBetweenIso(from, to);
-      if (span <= 0) return;
-      if (span === 1) {
+      if (error.status === 500 && span <= 1) {
         warnings.push(`Pominięto dzień ${from} (Garmin HTTP 500) — spróbuj ponownie później.`);
         return;
       }
+      if (!shouldSplitActivityWindow(error.status, span)) throw error;
       const mid = addDaysIso(from, Math.floor(span / 2));
       const midPrev = addDaysIso(mid, -1);
       await collect(from, midPrev);
@@ -244,6 +293,7 @@ export async function downloadActivityFit(token: string, activityId: string): Pr
     `/download-service/files/activity/${activityId}`,
     token,
     "application/zip, application/x-zip-compressed, application/octet-stream",
+    60_000,
   );
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (isFit(bytes)) return bytes;
