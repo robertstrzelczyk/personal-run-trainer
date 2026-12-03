@@ -9,13 +9,16 @@ describe("Garmin 504", () => {
     expect(retryWaitMs(429, 0)).toBe(2500);
     expect(retryWaitMs(401, 0)).toBeNull();
     expect(retryWaitMs(400, 0)).toBeNull();
+    // 500 z wyszukiwania to „za dużo wyników”: powtórzenie nic nie da, okno ma się podzielić
+    expect(retryWaitMs(500, 0)).toBeNull();
   });
 
-  it("splits a wide window after 504 and a crowded window after 500", () => {
+  it("splits a wide window after 504 and a crowded window after 500 down to one day", () => {
     expect(shouldSplitActivityWindow(504, 27)).toBe(true);
     expect(shouldSplitActivityWindow(504, 7)).toBe(false);
     expect(shouldSplitActivityWindow(500, 3)).toBe(true);
-    expect(shouldSplitActivityWindow(500, 1)).toBe(false);
+    expect(shouldSplitActivityWindow(500, 1)).toBe(true);
+    expect(shouldSplitActivityWindow(500, 0)).toBe(false);
     expect(shouldSplitActivityWindow(401, 27)).toBe(false);
   });
 

@@ -63,9 +63,13 @@ function explain(status: number): string {
   return `Garmin odpowiedział błędem ${status}.`;
 }
 
-/** 500: za dużo wyników w oknie. 503/504: bramka nie wyrabia na szerokim zakresie. */
+/**
+ * `spanDays` to różnica dni między końcem a początkiem okna (0 = jeden dzień).
+ * 500: za dużo wyników w oknie — dzielimy aż do pojedynczego dnia.
+ * 503/504: bramka nie wyrabia na szerokim zakresie.
+ */
 export function shouldSplitActivityWindow(status: number, spanDays: number): boolean {
-  if (spanDays <= 1) return false;
+  if (spanDays < 1) return false;
   if (status === 500) return true;
   if (status === 503 || status === 504) return spanDays > 7;
   return false;
@@ -218,10 +222,13 @@ async function listRunningActivitiesOnce(token: string, startDate: string, endDa
 }
 
 const DAY_MS = 86_400_000;
-/** Okno listy aktywności — wystarczająco wąskie, żeby nie wpadać w limit ~50 wyników. */
-export const ACTIVITY_LIST_CHUNK_DAYS = 28;
-/** Praktyczny „cały zakres” (~10 lat wstecz) — Personal API nie ma „od pierwszego treningu”. */
-export const FULL_HISTORY_DAYS = 3650;
+/**
+ * Okno listy aktywności. Garmin search pada przy ~50 wynikach w oknie (HTTP 500), ale takie
+ * okno dzielimy na pół aż do skutku, więc szerszy start oszczędza zapytania na pustych latach.
+ */
+export const ACTIVITY_LIST_CHUNK_DAYS = 90;
+/** „Cała historia”: ~20 lat wstecz (Garmin Connect działa od 2008), puste lata są tanie. */
+export const FULL_HISTORY_DAYS = 7300;
 
 function addDaysIso(iso: string, days: number): string {
   const d = new Date(`${iso}T12:00:00.000Z`);
@@ -234,53 +241,98 @@ function daysBetweenIso(a: string, b: string): number {
   return Math.max(0, Math.round(ms / DAY_MS));
 }
 
+export interface ActivityListResult {
+  items: GarminActivityItem[];
+  warnings: string[];
+  /** true gdy któryś zakres pominięto (limit 429, błąd bramki) — sync ma się wznowić później */
+  incomplete: boolean;
+}
+
+/** Przy tych statusach dalsze listowanie nie ma sensu: to błąd klucza albo żądania. */
+function isFatalListStatus(status: number): boolean {
+  return status === 400 || status === 401 || status === 403;
+}
+
+class StopListing extends Error {}
+
 /**
- * Lista aktywności w zakresie — cięta na okna 28 dni; przy HTTP 500 dzieli okno na pół.
- * Dzięki temu da się synchrować lata historii mimo limitów Garmin search.
+ * Przechodzi zakres oknami (od najnowszego), dzieli okno na pół przy 500/503/504 i nie traci
+ * tego, co już pobrano: limit 429 albo uparty błąd bramki kończą listowanie z `incomplete`,
+ * a nie wyjątkiem.
  */
-export async function listRunningActivities(
-  token: string,
+export async function collectActivityWindows(
   startDate: string,
   endDate: string,
-): Promise<{ items: GarminActivityItem[]; warnings: string[] }> {
+  fetchWindow: (from: string, to: string) => Promise<GarminActivityItem[]>,
+  options: { chunkDays?: number; pauseMs?: number } = {},
+): Promise<ActivityListResult> {
+  const chunkDays = options.chunkDays ?? ACTIVITY_LIST_CHUNK_DAYS;
+  const pauseMs = options.pauseMs ?? 200;
   const byId = new Map<string, GarminActivityItem>();
   const warnings: string[] = [];
+  let incomplete = false;
+  let windowsOk = 0;
 
   async function collect(from: string, to: string): Promise<void> {
     if (from > to) return;
     try {
-      const items = await listRunningActivitiesOnce(token, from, to);
+      const items = await fetchWindow(from, to);
       for (const item of items) {
         if (!byId.has(item.id)) byId.set(item.id, item);
       }
+      windowsOk++;
     } catch (error) {
       if (!(error instanceof GarminHttpError)) throw error;
+      if (isFatalListStatus(error.status)) throw error;
       const span = daysBetweenIso(from, to);
-      if (error.status === 500 && span <= 1) {
-        warnings.push(`Pominięto dzień ${from} (Garmin HTTP 500) — spróbuj ponownie później.`);
+      if (shouldSplitActivityWindow(error.status, span)) {
+        const mid = addDaysIso(from, Math.ceil(span / 2));
+        await collect(from, addDaysIso(mid, -1));
+        await collect(mid, to);
         return;
       }
-      if (!shouldSplitActivityWindow(error.status, span)) throw error;
-      const mid = addDaysIso(from, Math.floor(span / 2));
-      const midPrev = addDaysIso(mid, -1);
-      await collect(from, midPrev);
-      await collect(mid, to);
+      if (windowsOk === 0) throw error;
+      if (error.status === 429) {
+        warnings.push(
+          `Garmin ograniczył zapytania przy ${from}…${to}. Pobrano część historii — uruchom sync ponownie.`,
+        );
+        incomplete = true;
+        throw new StopListing();
+      }
+      // Pojedynczy dzień albo wąskie okno, któremu bramka nie daje rady: pomijamy i jedziemy dalej.
+      warnings.push(`Pominięto ${from === to ? from : `${from}…${to}`} (Garmin HTTP ${error.status}).`);
+      incomplete = true;
     }
   }
 
-  let cursor = startDate;
-  while (cursor <= endDate) {
-    const chunkEnd = addDaysIso(cursor, ACTIVITY_LIST_CHUNK_DAYS - 1);
-    const to = chunkEnd < endDate ? chunkEnd : endDate;
-    await collect(cursor, to);
-    await pause(200);
-    cursor = addDaysIso(to, 1);
+  try {
+    let windowEnd = endDate;
+    while (windowEnd >= startDate) {
+      const windowStart = addDaysIso(windowEnd, -(chunkDays - 1));
+      const from = windowStart > startDate ? windowStart : startDate;
+      await collect(from, windowEnd);
+      if (pauseMs > 0) await pause(pauseMs);
+      windowEnd = addDaysIso(from, -1);
+    }
+  } catch (error) {
+    if (!(error instanceof StopListing)) throw error;
   }
 
   const items = [...byId.values()].sort(
     (a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime(),
   );
-  return { items, warnings };
+  return { items, warnings, incomplete };
+}
+
+/** Lista biegów, spacerów i jazd rowerem w zakresie dat (okna + dzielenie przy limitach Garmin). */
+export async function listRunningActivities(
+  token: string,
+  startDate: string,
+  endDate: string,
+): Promise<ActivityListResult> {
+  return collectActivityWindows(startDate, endDate, (from, to) =>
+    listRunningActivitiesOnce(token, from, to),
+  );
 }
 
 function isFit(bytes: Uint8Array) {
