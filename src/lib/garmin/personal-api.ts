@@ -25,6 +25,26 @@ function baseUrl() {
 
 const TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{10,8192}$/;
 
+type CachedToken = { key: string; token: string; expMs: number };
+let tokenCache: CachedToken | null = null;
+
+/** Wołane przy 401 i przy usuwaniu klucza z telefonu — żeby token nie przeżył klucza. */
+export function clearTokenCache() {
+  tokenCache = null;
+}
+
+function jwtExpMs(token: string): number | undefined {
+  const payload = token.split(".")[1];
+  if (!payload) return undefined;
+  try {
+    const padded = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const json = JSON.parse(atob(padded)) as { exp?: unknown };
+    return typeof json.exp === "number" ? json.exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function assertToken(token: unknown): string {
   if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
     throw new GarminHttpError(400, "Nieprawidłowy token dostępu");
@@ -38,19 +58,43 @@ function explain(status: number): string {
   }
   if (status === 429) return "Garmin ogranicza liczbę zapytań. Spróbuj ponownie za kilka minut.";
   if (status === 404) return "Nie znaleziono danych w Garmin Connect.";
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return `Garmin nie zdążył odpowiedzieć (${status}). Spróbuj ponownie za minutę. Dłuższą historię zaciągaj od 90 dni.`;
+  }
   return `Garmin odpowiedział błędem ${status}.`;
 }
 
-async function request(path: string, token: string, accept = "application/json") {
+/**
+ * `spanDays` to różnica dni między końcem a początkiem okna (0 = jeden dzień).
+ * 500: za dużo wyników w oknie — dzielimy aż do pojedynczego dnia.
+ * 503/504: bramka nie wyrabia na szerokim zakresie.
+ */
+export function shouldSplitActivityWindow(status: number, spanDays: number): boolean {
+  if (spanDays < 1) return false;
+  if (status === 500) return true;
+  if (status === 503 || status === 504) return spanDays > 7;
+  return false;
+}
+
+async function request(
+  path: string,
+  token: string,
+  accept = "application/json",
+  timeoutMs = 25_000,
+) {
   return withRetry429(async () => {
     let res: Response;
     try {
       res = await garminHttp(`${baseUrl()}${path}`, {
         headers: { Authorization: `Bearer ${token}`, Accept: accept },
+        timeoutMs,
       });
-    } catch {
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      if (aborted) throw new GarminHttpError(504, explain(504));
       throw new GarminHttpError(502, "Nie udało się połączyć z Garmin Connect.");
     }
+    if (res.status === 401) clearTokenCache();
     if (!res.ok) throw new GarminHttpError(res.status, explain(res.status));
     return res;
   });
@@ -60,7 +104,11 @@ export async function obtainToken(apiKey: string): Promise<string> {
   if (!/^[\x21-\x7e]{8,512}$/.test(apiKey)) {
     throw new GarminHttpError(400, "Klucz API ma nieprawidłowy format");
   }
-  return withRetry429(async () => {
+  const cached = tokenCache;
+  if (cached && cached.key === apiKey && cached.expMs - Date.now() > 5 * 60 * 1000) {
+    return cached.token;
+  }
+  const token = await withRetry429(async () => {
     let res: Response;
     try {
       res = await garminHttp(
@@ -68,24 +116,30 @@ export async function obtainToken(apiKey: string): Promise<string> {
         {
           method: "POST",
           headers: { Authorization: `ApiKey ${apiKey}` },
+          timeoutMs: 25_000,
         },
       );
-    } catch {
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      if (aborted) throw new GarminHttpError(504, explain(504));
       throw new GarminHttpError(502, "Nie udało się połączyć z Garmin Connect.");
     }
     if (!res.ok) throw new GarminHttpError(res.status, explain(res.status));
     const text = (await res.text()).trim();
-    let token = text.replace(/^"|"$/g, "");
+    let access = text.replace(/^"|"$/g, "");
     if (text.startsWith("{")) {
       try {
         const json = JSON.parse(text) as Record<string, unknown>;
-        token = String(json.access_token ?? json.accessToken ?? json.token ?? "");
+        access = String(json.access_token ?? json.accessToken ?? json.token ?? "");
       } catch {
         throw new GarminHttpError(502, "Garmin zwrócił nieprawidłową odpowiedź tokenu.");
       }
     }
-    return assertToken(token);
+    return assertToken(access);
   });
+  const expMs = jwtExpMs(token) ?? Date.now() + 12 * 60 * 60 * 1000;
+  tokenCache = { key: apiKey, token, expMs };
+  return token;
 }
 
 export interface GarminActivityItem {
@@ -125,7 +179,8 @@ async function listActivitiesByType(
       activityType,
     });
     const res = await request(`/activitylist-service/activities/search/activities?${qs}`, token);
-    const data = (await res.json()) as unknown;
+    // Pusty zakres: Garmin odpowiada 204 bez treści (albo pustym ciałem), nie `[]`.
+    const data = (await res.json().catch(() => null)) as unknown;
     const list = Array.isArray(data)
       ? data
       : ((data as { activities?: unknown[]; activityList?: unknown[] })?.activities ??
@@ -169,10 +224,13 @@ async function listRunningActivitiesOnce(token: string, startDate: string, endDa
 }
 
 const DAY_MS = 86_400_000;
-/** Okno listy aktywności — wystarczająco wąskie, żeby nie wpadać w limit ~50 wyników. */
-export const ACTIVITY_LIST_CHUNK_DAYS = 28;
-/** Praktyczny „cały zakres” (~10 lat wstecz) — Personal API nie ma „od pierwszego treningu”. */
-export const FULL_HISTORY_DAYS = 3650;
+/**
+ * Okno listy aktywności. Garmin search pada przy ~50 wynikach w oknie (HTTP 500), ale takie
+ * okno dzielimy na pół aż do skutku, więc szerszy start oszczędza zapytania na pustych latach.
+ */
+export const ACTIVITY_LIST_CHUNK_DAYS = 90;
+/** „Cała historia”: ~20 lat wstecz (Garmin Connect działa od 2008), puste lata są tanie. */
+export const FULL_HISTORY_DAYS = 7300;
 
 function addDaysIso(iso: string, days: number): string {
   const d = new Date(`${iso}T12:00:00.000Z`);
@@ -185,53 +243,98 @@ function daysBetweenIso(a: string, b: string): number {
   return Math.max(0, Math.round(ms / DAY_MS));
 }
 
+export interface ActivityListResult {
+  items: GarminActivityItem[];
+  warnings: string[];
+  /** true gdy któryś zakres pominięto (limit 429, błąd bramki) — sync ma się wznowić później */
+  incomplete: boolean;
+}
+
+/** Przy tych statusach dalsze listowanie nie ma sensu: to błąd klucza albo żądania. */
+function isFatalListStatus(status: number): boolean {
+  return status === 400 || status === 401 || status === 403;
+}
+
+class StopListing extends Error {}
+
 /**
- * Lista aktywności w zakresie — cięta na okna 28 dni; przy HTTP 500 dzieli okno na pół.
- * Dzięki temu da się synchrować lata historii mimo limitów Garmin search.
+ * Przechodzi zakres oknami (od najnowszego), dzieli okno na pół przy 500/503/504 i nie traci
+ * tego, co już pobrano: limit 429 albo uparty błąd bramki kończą listowanie z `incomplete`,
+ * a nie wyjątkiem.
  */
-export async function listRunningActivities(
-  token: string,
+export async function collectActivityWindows(
   startDate: string,
   endDate: string,
-): Promise<{ items: GarminActivityItem[]; warnings: string[] }> {
+  fetchWindow: (from: string, to: string) => Promise<GarminActivityItem[]>,
+  options: { chunkDays?: number; pauseMs?: number } = {},
+): Promise<ActivityListResult> {
+  const chunkDays = options.chunkDays ?? ACTIVITY_LIST_CHUNK_DAYS;
+  const pauseMs = options.pauseMs ?? 200;
   const byId = new Map<string, GarminActivityItem>();
   const warnings: string[] = [];
+  let incomplete = false;
+  let windowsOk = 0;
 
   async function collect(from: string, to: string): Promise<void> {
     if (from > to) return;
     try {
-      const items = await listRunningActivitiesOnce(token, from, to);
+      const items = await fetchWindow(from, to);
       for (const item of items) {
         if (!byId.has(item.id)) byId.set(item.id, item);
       }
+      windowsOk++;
     } catch (error) {
-      if (!(error instanceof GarminHttpError) || error.status !== 500) throw error;
+      if (!(error instanceof GarminHttpError)) throw error;
+      if (isFatalListStatus(error.status)) throw error;
       const span = daysBetweenIso(from, to);
-      if (span <= 0) return;
-      if (span === 1) {
-        warnings.push(`Pominięto dzień ${from} (Garmin HTTP 500) — spróbuj ponownie później.`);
+      if (shouldSplitActivityWindow(error.status, span)) {
+        const mid = addDaysIso(from, Math.ceil(span / 2));
+        await collect(from, addDaysIso(mid, -1));
+        await collect(mid, to);
         return;
       }
-      const mid = addDaysIso(from, Math.floor(span / 2));
-      const midPrev = addDaysIso(mid, -1);
-      await collect(from, midPrev);
-      await collect(mid, to);
+      if (windowsOk === 0) throw error;
+      if (error.status === 429) {
+        warnings.push(
+          `Garmin ograniczył zapytania przy ${from}…${to}. Pobrano część historii — uruchom sync ponownie.`,
+        );
+        incomplete = true;
+        throw new StopListing();
+      }
+      // Pojedynczy dzień albo wąskie okno, któremu bramka nie daje rady: pomijamy i jedziemy dalej.
+      warnings.push(`Pominięto ${from === to ? from : `${from}…${to}`} (Garmin HTTP ${error.status}).`);
+      incomplete = true;
     }
   }
 
-  let cursor = startDate;
-  while (cursor <= endDate) {
-    const chunkEnd = addDaysIso(cursor, ACTIVITY_LIST_CHUNK_DAYS - 1);
-    const to = chunkEnd < endDate ? chunkEnd : endDate;
-    await collect(cursor, to);
-    await pause(200);
-    cursor = addDaysIso(to, 1);
+  try {
+    let windowEnd = endDate;
+    while (windowEnd >= startDate) {
+      const windowStart = addDaysIso(windowEnd, -(chunkDays - 1));
+      const from = windowStart > startDate ? windowStart : startDate;
+      await collect(from, windowEnd);
+      if (pauseMs > 0) await pause(pauseMs);
+      windowEnd = addDaysIso(from, -1);
+    }
+  } catch (error) {
+    if (!(error instanceof StopListing)) throw error;
   }
 
   const items = [...byId.values()].sort(
     (a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime(),
   );
-  return { items, warnings };
+  return { items, warnings, incomplete };
+}
+
+/** Lista biegów, spacerów i jazd rowerem w zakresie dat (okna + dzielenie przy limitach Garmin). */
+export async function listRunningActivities(
+  token: string,
+  startDate: string,
+  endDate: string,
+): Promise<ActivityListResult> {
+  return collectActivityWindows(startDate, endDate, (from, to) =>
+    listRunningActivitiesOnce(token, from, to),
+  );
 }
 
 function isFit(bytes: Uint8Array) {
@@ -244,6 +347,7 @@ export async function downloadActivityFit(token: string, activityId: string): Pr
     `/download-service/files/activity/${activityId}`,
     token,
     "application/zip, application/x-zip-compressed, application/octet-stream",
+    60_000,
   );
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (isFit(bytes)) return bytes;

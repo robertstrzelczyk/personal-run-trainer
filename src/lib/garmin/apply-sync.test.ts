@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Profile, RunSummary } from "../types";
-import { AUTO_SYNC_MS, mergeSyncIntoState, shouldAutoSync } from "./apply-sync";
+import {
+  AUTO_SYNC_MS,
+  INCOMPLETE_SYNC_RETRY_MS,
+  coversPending,
+  isLongSyncRange,
+  mergeRunsById,
+  mergeSyncIntoState,
+  shouldAutoSync,
+  shouldResumeSync,
+} from "./apply-sync";
 import type { SyncResult } from "./client";
 
 const profile: Profile = {
@@ -66,6 +75,35 @@ describe("apply-sync", () => {
         { date: "2026-01-02", value: 48 },
       ]),
     );
+  });
+
+  it("resumes an unfinished long sync only after the retry delay", () => {
+    const at = "2026-12-03T10:00:00.000Z";
+    const t = new Date(at).getTime();
+    expect(shouldResumeSync(null, true, t)).toBe(false);
+    expect(shouldResumeSync({ days: 0, at }, false, t + INCOMPLETE_SYNC_RETRY_MS)).toBe(false);
+    expect(shouldResumeSync({ days: 0, at }, true, t + 60_000)).toBe(false);
+    expect(shouldResumeSync({ days: 0, at }, true, t + INCOMPLETE_SYNC_RETRY_MS)).toBe(true);
+    expect(shouldResumeSync({ days: 0, at: "nonsense" }, true, t)).toBe(false);
+  });
+
+  it("treats full history as covering every shorter range, never the other way round", () => {
+    expect(coversPending(0, 365)).toBe(true);
+    expect(coversPending(365, 365)).toBe(true);
+    expect(coversPending(30, 0)).toBe(false);
+    expect(coversPending(730, 0)).toBe(false);
+    expect(coversPending(0, 0)).toBe(true);
+    expect(isLongSyncRange(30)).toBe(false);
+    expect(isLongSyncRange(90)).toBe(false);
+    expect(isLongSyncRange(365)).toBe(true);
+    expect(isLongSyncRange(0)).toBe(true);
+  });
+
+  it("merges checkpoint batches without duplicates, newest first", () => {
+    const older = { ...existing, id: "garmin-0", startTime: "2025-01-01T08:00:00.000Z" };
+    const merged = mergeRunsById([older, { ...existing, distanceM: 6000 }], [existing]);
+    expect(merged.map((r) => r.id)).toEqual(["garmin-1", "garmin-0"]);
+    expect(merged[0].distanceM).toBe(6000);
   });
 
   it("does not bump lastSync after incomplete sync", () => {

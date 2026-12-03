@@ -16,6 +16,7 @@ import {
   ToggleRow,
 } from "@/src/components/ui";
 import { clearGarminApiKey, getGarminApiKey, setGarminApiKey } from "@/src/lib/garmin-key";
+import { clearTokenCache } from "@/src/lib/garmin/personal-api";
 import { AUTO_SYNC_HOURS } from "@/src/lib/garmin/apply-sync";
 import type { SyncProgress } from "@/src/lib/garmin/client";
 import { useAuth } from "@/src/lib/auth-context";
@@ -36,7 +37,7 @@ export default function SettingsScreen() {
   const auth = useAuth();
   const [apiKey, setApiKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
-  /** 0 = cała historia (~10 lat wstecz, chunkowane zapytania) */
+  /** 0 = cała historia (~20 lat wstecz, okna zapytań dzielone przy limitach Garmin) */
   const [syncDays, setSyncDays] = useState(90);
   const [profile, setProfile] = useState<Profile>(auth.profile);
 
@@ -44,7 +45,7 @@ export default function SettingsScreen() {
     { days: 90, label: "90 dni", detail: "Szybki sync" },
     { days: 365, label: "1 rok", detail: "Pełny sezon" },
     { days: 730, label: "2 lata", detail: "Bezpieczna paczka" },
-    { days: 0, label: "Cała historia", detail: "~10 lat, wolniej" },
+    { days: 0, label: "Cała historia", detail: "od początku, wolniej" },
   ];
   const busy = auth.syncing;
   const progress = auth.syncProgress;
@@ -89,7 +90,11 @@ export default function SettingsScreen() {
       setProfile(auth.profile);
       Alert.alert(
         "Synchronizacja zakończona",
-        `Nowe biegi: ${result.runs.length}. Już znane: ${result.alreadyKnown}. Błędy: ${result.failed}. Dane zapisane lokalnie na telefonie.`,
+        `Nowe biegi: ${result.runs.length}. Już znane: ${result.alreadyKnown}. Błędy: ${result.failed}. Dane zapisane lokalnie na telefonie.${
+          result.incomplete
+            ? " Sync jest niepełny — to, co pobrano, jest zapisane. Dokończy się sam przy następnym otwarciu aplikacji albo uruchom go ponownie."
+            : ""
+        }`,
       );
       result.warnings.forEach((w) => Alert.alert("Uwaga", w));
     } catch (e) {
@@ -298,6 +303,7 @@ export default function SettingsScreen() {
               variant="danger"
               onPress={async () => {
                 await clearGarminApiKey();
+                clearTokenCache();
                 setHasKey(false);
               }}
             />

@@ -12,7 +12,7 @@ import {
 import { pause } from "./rate-limit";
 import { clampDays, isoDate } from "./route-utils";
 
-/** Sentinel: synchro od ~10 lat wstecz (cała dostępna historia w praktyce). */
+/** Sentinel: synchro od ~20 lat wstecz (cała historia Garmin Connect w praktyce). */
 export const SYNC_ALL_HISTORY = 0;
 
 export function resolveSyncDays(rawDays: unknown): number {

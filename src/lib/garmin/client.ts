@@ -46,14 +46,24 @@ interface KnownRun {
   startTime: string;
 }
 
+/** Co tyle przetworzonych aktywności zapisujemy postęp (restart aplikacji nie gubi pobranych). */
+export const CHECKPOINT_EVERY = 20;
+
+export interface SyncCheckpoint {
+  runs: RunSummary[];
+  ignoredIds: string[];
+}
+
 export async function syncGarmin(options: {
   apiKey: string;
   days: number;
   known: KnownRun[];
   ignoredIds?: string[];
   onProgress: (p: SyncProgress) => void;
+  /** Wołane porcjami w trakcie pobierania i raz na końcu; tylko nowe od poprzedniego wywołania. */
+  onCheckpoint?: (batch: SyncCheckpoint) => void | Promise<void>;
 }): Promise<SyncResult> {
-  const { apiKey, days, known, onProgress } = options;
+  const { apiKey, days, known, onProgress, onCheckpoint } = options;
   const ignored = new Set(options.ignoredIds ?? []);
 
   onProgress({ phase: "token" });
@@ -63,7 +73,7 @@ export async function syncGarmin(options: {
   const listed = await direct(() => activitiesForDays(token, days));
   const activities = listed.items;
   const warnings: string[] = [...listed.warnings];
-  let incomplete = listed.warnings.length > 0;
+  let incomplete = listed.incomplete;
 
   const knownTimes = known.map((k) => new Date(k.startTime).getTime());
   const knownIds = new Set(known.map((k) => k.id));
@@ -76,13 +86,31 @@ export async function syncGarmin(options: {
 
   const runs: RunSummary[] = [];
   const newIgnored: string[] = [];
+  let unreadable = 0;
   let failed = 0;
   let done = 0;
   onProgress({ phase: "download", done, total: pending.length });
 
+  let flushedRuns = 0;
+  let flushedIgnored = 0;
+  async function flush() {
+    if (!onCheckpoint) return;
+    const batch = {
+      runs: runs.slice(flushedRuns),
+      ignoredIds: newIgnored.slice(flushedIgnored),
+    };
+    if (!batch.runs.length && !batch.ignoredIds.length) return;
+    flushedRuns = runs.length;
+    flushedIgnored = newIgnored.length;
+    try {
+      await onCheckpoint(batch);
+    } catch {
+      // zapis postępu nie może przerwać pobierania; końcowy zapis i tak go powtórzy
+    }
+  }
+
   let fatal: ApiError | undefined;
   for (const activity of pending) {
-    if (fatal) break;
     try {
       const result = await direct(() => activityFromListItem(token, activity));
       if (result.run) runs.push(result.run);
@@ -96,20 +124,30 @@ export async function syncGarmin(options: {
       }
       if (error instanceof ApiError && error.status === 429) {
         warnings.push(
-          "Garmin ograniczył zapytania w trakcie pobierania. Zapisuję to, co już jest — dokończ sync później (paczka / większy zakres).",
+          "Garmin ograniczył zapytania w trakcie pobierania. Zapisuję to, co już jest — uruchom sync ponownie, dokończy od miejsca przerwania.",
         );
         incomplete = true;
         break;
       }
-      failed++;
-      incomplete = true;
+      if (error instanceof ApiError && error.status === 422) {
+        // Nieczytelny plik FIT nie jest awarią syncu; bez tego historia nigdy nie byłaby „kompletna”.
+        unreadable++;
+      } else {
+        failed++;
+        incomplete = true;
+      }
     } finally {
       done++;
       onProgress({ phase: "download", done, total: pending.length });
     }
+    if (done % CHECKPOINT_EVERY === 0) await flush();
     await pause(150);
   }
+  await flush();
   if (fatal) throw fatal;
+  if (unreadable > 0) {
+    warnings.push(`Nie udało się odczytać ${unreadable} plików FIT z Garmin — pominięto je.`);
+  }
 
   onProgress({ phase: "metrics" });
   let vo2: SyncResult["vo2"] = [];
