@@ -209,7 +209,8 @@ async function listActivitiesByType(
       activityType,
     });
     const res = await request(`/activitylist-service/activities/search/activities?${qs}`, token);
-    const data = (await res.json()) as unknown;
+    // Pusty zakres: Garmin odpowiada 204 bez treści (albo pustym ciałem), nie `[]`.
+    const data = (await res.json().catch(() => null)) as unknown;
     const list = Array.isArray(data)
       ? data
       : ((data as { activities?: unknown[]; activityList?: unknown[] })?.activities ??
