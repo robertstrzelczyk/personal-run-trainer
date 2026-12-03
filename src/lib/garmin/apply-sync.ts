@@ -1,3 +1,4 @@
+import type { EnergySnapshot } from "../energy/model";
 import type { Profile, RunSummary } from "../types";
 import { syncGarmin, type SyncCheckpoint, type SyncProgress, type SyncResult } from "./client";
 
@@ -99,12 +100,14 @@ export async function runGarminSync(options: {
   ignoredIds?: string[];
   onProgress?: (p: SyncProgress) => void;
   onCheckpoint?: (batch: SyncCheckpoint) => void | Promise<void>;
+  previousEnergy?: EnergySnapshot | null;
 }): Promise<SyncResult> {
   return syncGarmin({
     apiKey: options.apiKey,
     days: options.days,
     known: options.known,
     ignoredIds: options.ignoredIds ?? [],
+    previousEnergy: options.previousEnergy ?? null,
     onProgress: options.onProgress ?? (() => {}),
     onCheckpoint: options.onCheckpoint,
   });

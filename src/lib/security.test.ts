@@ -95,6 +95,15 @@ describe("backup import validation", () => {
     expect(() => validateBackup({ ...base, profile: { ...profile, sex: "x" } })).toThrow(BackupError);
     expect(() => validateBackup({ ...base, profile: { ...profile, goal: "ultra" } })).toThrow(BackupError);
     expect(() => validateBackup({ ...base, profile: { ...profile, deloadUntil: "jutro" } })).toThrow(BackupError);
+    expect(() => validateBackup({ ...base, profile: { ...profile, heightCm: 20 } })).toThrow(BackupError);
+  });
+
+  it("keeps manual height and Garmin weight from the profile", () => {
+    const base = goodBackup();
+    const profile = base.profile as Record<string, unknown>;
+    const out = validateBackup({ ...base, profile: { ...profile, heightCm: 182, weightKg: 79.8 } });
+    expect(out.profile.heightCm).toBe(182);
+    expect(out.profile.weightKg).toBe(79.8);
   });
 
   it("rejects broken activities with their position", () => {

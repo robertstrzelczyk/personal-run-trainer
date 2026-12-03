@@ -116,6 +116,10 @@ function profileOf(value: unknown): Profile {
   if (value.deloadUntil !== undefined && value.deloadUntil !== null) {
     profile.deloadUntil = day(value.deloadUntil, "data deloadu");
   }
+  const height = optionalFinite(value, "heightCm", "wzrost", 100, 250);
+  if (height !== undefined) profile.heightCm = Math.round(height);
+  const weight = optionalFinite(value, "weightKg", "waga", 25, 300);
+  if (weight !== undefined) profile.weightKg = weight;
   const lat = optionalFinite(value, "lastLat", "szerokość geograficzna", -90, 90);
   const lon = optionalFinite(value, "lastLon", "długość geograficzna", -180, 180);
   if (lat !== undefined && lon !== undefined) {

@@ -9,6 +9,13 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("./rate-limit", () => ({ pause: async () => {} }));
+vi.mock("./fetch-energy", () => ({
+  fetchGarminEnergy: async () => ({
+    fetchedAt: "2026-06-01T10:00:00.000Z",
+    body: {},
+    day: { date: "2026-06-01", workouts: [] },
+  }),
+}));
 vi.mock("./personal-api", () => {
   class GarminHttpError extends Error {
     constructor(

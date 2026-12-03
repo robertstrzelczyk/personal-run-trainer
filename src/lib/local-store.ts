@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { BACKUP_VERSION, validateBackup } from "./backup-validate";
+import type { EnergySnapshot } from "./energy/model";
 import type { Profile, RaceEvent, RunFeedback, RunSummary } from "./types";
 
 const KEYS = {
@@ -14,6 +15,7 @@ const KEYS = {
   ignoredActivities: "app.ignoredActivities",
   runsIndex: "app.runs.index",
   pendingSync: "app.pendingSync",
+  energy: "app.energy",
 } as const;
 
 /**
@@ -86,8 +88,9 @@ export async function loadLocalState(): Promise<{
   races: RaceEvent[];
   feedback: Record<string, RunFeedback>;
   onboardingDone: boolean;
+  energy: EnergySnapshot | null;
 }> {
-  const [profile, runs, vo2, lastSync, autoSyncRaw, races, feedback, onboardingRaw] =
+  const [profile, runs, vo2, lastSync, autoSyncRaw, races, feedback, onboardingRaw, energy] =
     await Promise.all([
       readJson<Profile>(KEYS.profile),
       loadLocalRuns(),
@@ -97,6 +100,7 @@ export async function loadLocalState(): Promise<{
       readJson<RaceEvent[]>(KEYS.races),
       readJson<Record<string, RunFeedback>>(KEYS.feedback),
       AsyncStorage.getItem(KEYS.onboardingDone),
+      readJson<EnergySnapshot>(KEYS.energy),
     ]);
   return {
     profile,
@@ -107,7 +111,17 @@ export async function loadLocalState(): Promise<{
     races: races ?? [],
     feedback: feedback ?? {},
     onboardingDone: onboardingRaw === "1",
+    energy,
   };
+}
+
+export async function saveLocalEnergy(snapshot: EnergySnapshot) {
+  await AsyncStorage.setItem(KEYS.energy, JSON.stringify(snapshot));
+}
+
+/** Dane z Garmina (waga, tętno, kalorie) znikają z telefonu razem z kluczem. */
+export async function clearLocalEnergy() {
+  await AsyncStorage.removeItem(KEYS.energy);
 }
 
 export async function saveLocalProfile(profile: Profile) {

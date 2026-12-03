@@ -17,6 +17,10 @@ export interface Profile {
   /** opcjonalna lokalizacja do pogody (z ostatniej aktywności z GPS) */
   lastLat?: number;
   lastLon?: number;
+  /** Wzrost wpisuje się ręcznie w Ustawieniach (Personal API Garmin go nie oddaje). */
+  heightCm?: number;
+  /** Z Garmin Connect (ostatni pomiar wagi). */
+  weightKg?: number;
 }
 
 /** Subiektywna ocena wysiłku po aktywności (osobno od sync Garmin). */

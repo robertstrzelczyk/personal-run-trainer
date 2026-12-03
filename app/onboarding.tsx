@@ -96,12 +96,10 @@ export default function OnboardingScreen() {
         {step === 1 && (
           <Card>
             <Subtitle>Profil treningowy</Subtitle>
-            <Field
-              label="Wiek"
-              keyboardType="number-pad"
-              value={String(profile.age)}
-              onChangeText={(t) => setProfile({ ...profile, age: Number(t) || profile.age })}
-            />
+            <Muted>
+              Wiek, wzrost i waga pobiorą się z Garmina przy synchronizacji. Tu ustawiasz tylko to,
+              czego zegarek nie zna: cel i dni treningowe.
+            </Muted>
             <ChipSelect
               label="Płeć"
               value={profile.sex}
