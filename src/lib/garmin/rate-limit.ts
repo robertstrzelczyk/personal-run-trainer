@@ -23,9 +23,22 @@ export function paced<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * Czekaj i powtórz przy limicie (429) oraz chwilowych błędach bramki (502/503/504).
+ * 500 z wyszukiwania aktywności oznacza „za dużo wyników w oknie” i jest powtarzalne,
+ * więc nie czekamy — okno dzieli wywołujący.
+ */
+export function retryWaitMs(status: number, failedAttempt: number): number | null {
+  if (status === 429) return 2500 * (failedAttempt + 1);
+  if (status === 502 || status === 503 || status === 504) {
+    return 1000 * 2 ** failedAttempt;
+  }
+  return null;
+}
+
 export async function withRetry429<T>(
   work: () => Promise<T>,
-  attempts = 5,
+  attempts = 4,
 ): Promise<T> {
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
@@ -37,8 +50,9 @@ export async function withRetry429<T>(
         error && typeof error === "object" && "status" in error
           ? Number((error as { status: unknown }).status)
           : undefined;
-      if (status !== 429 || i === attempts - 1) throw error;
-      await sleep(2500 * (i + 1));
+      const wait = status !== undefined && i < attempts - 1 ? retryWaitMs(status, i) : null;
+      if (wait === null) throw error;
+      await sleep(wait);
     }
   }
   throw lastError;

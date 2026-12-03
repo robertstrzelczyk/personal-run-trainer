@@ -1,5 +1,5 @@
 import type { Profile, RunSummary } from "../types";
-import { syncGarmin, type SyncProgress, type SyncResult } from "./client";
+import { syncGarmin, type SyncCheckpoint, type SyncProgress, type SyncResult } from "./client";
 
 export const AUTO_SYNC_HOURS = 6;
 export const AUTO_SYNC_MS = AUTO_SYNC_HOURS * 60 * 60 * 1000;
@@ -15,6 +15,36 @@ export function shouldAutoSync(lastSync: string | null, enabled: boolean): boole
 
 export function isSyncComplete(result: SyncResult): boolean {
   return result.failed === 0 && !result.incomplete;
+}
+
+/** `days <= 0` to cała historia, czyli większy zakres niż każdy skończony. */
+export function coversPending(days: number, pendingDays: number): boolean {
+  const span = (n: number) => (n <= 0 ? Infinity : n);
+  return span(days) >= span(pendingDays);
+}
+
+/** Zakres, dla którego niepełny sync warto wznawiać sam (krótkie auto-synce nie). */
+export function isLongSyncRange(days: number): boolean {
+  return days <= 0 || days > 90;
+}
+
+/** Niepełny sync (429, pominięte okna) wznawia się sam po `INCOMPLETE_SYNC_RETRY_MS`. */
+export function shouldResumeSync(
+  pending: { days: number; at: string } | null,
+  enabled: boolean,
+  now = Date.now(),
+): boolean {
+  if (!enabled || !pending) return false;
+  const age = now - new Date(pending.at).getTime();
+  return Number.isFinite(age) && age >= INCOMPLETE_SYNC_RETRY_MS;
+}
+
+/** Nowe aktywności na wierzch, bez duplikatów po id, od najnowszej. */
+export function mergeRunsById(incoming: RunSummary[], existing: RunSummary[]): RunSummary[] {
+  const ids = new Set(incoming.map((r) => r.id));
+  return [...incoming, ...existing.filter((r) => !ids.has(r.id))].sort(
+    (a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime(),
+  );
 }
 
 export function mergeSyncIntoState(
@@ -41,10 +71,7 @@ export function mergeSyncIntoState(
     };
   }
 
-  const runs = [
-    ...result.runs,
-    ...current.runs.filter((r) => !result.runs.some((n) => n.id === r.id)),
-  ].sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+  const runs = mergeRunsById(result.runs, current.runs);
 
   let vo2 = current.vo2;
   if (result.vo2.length) {
@@ -71,6 +98,7 @@ export async function runGarminSync(options: {
   known: Array<{ id: string; startTime: string }>;
   ignoredIds?: string[];
   onProgress?: (p: SyncProgress) => void;
+  onCheckpoint?: (batch: SyncCheckpoint) => void | Promise<void>;
 }): Promise<SyncResult> {
   return syncGarmin({
     apiKey: options.apiKey,
@@ -78,5 +106,6 @@ export async function runGarminSync(options: {
     known: options.known,
     ignoredIds: options.ignoredIds ?? [],
     onProgress: options.onProgress ?? (() => {}),
+    onCheckpoint: options.onCheckpoint,
   });
 }

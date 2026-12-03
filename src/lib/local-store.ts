@@ -12,7 +12,24 @@ const KEYS = {
   feedback: "app.runFeedback",
   onboardingDone: "app.onboardingDone",
   ignoredActivities: "app.ignoredActivities",
+  runsIndex: "app.runs.index",
+  pendingSync: "app.pendingSync",
 } as const;
+
+/**
+ * Aktywności leżą w osobnych kluczach na rok. Jedna wartość z całą historią (tysiące
+ * aktywności) przekraczała limit odczytu pojedynczego wiersza AsyncStorage na Androidzie.
+ */
+const RUNS_SHARD_PREFIX = "app.runs.y.";
+const RUNS_STORE_VERSION = 2;
+
+interface RunsIndex {
+  version: number;
+  shards: string[];
+}
+
+/** Ostatnio zapisana treść shardu — nie przepisujemy tego, co się nie zmieniło. */
+const writtenShards = new Map<string, string>();
 
 /** Pełne track/hrHist tylko dla ostatnich N dni — starsze bez GPS/hist (limit AsyncStorage). */
 const DETAIL_RETENTION_DAYS = 90;
@@ -42,6 +59,24 @@ async function readJson<T>(key: string): Promise<T | null> {
   }
 }
 
+function shardOf(run: RunSummary): string {
+  const year = typeof run.startTime === "string" ? run.startTime.slice(0, 4) : "";
+  return /^\d{4}$/.test(year) ? year : "0000";
+}
+
+export async function loadLocalRuns(): Promise<RunSummary[]> {
+  const index = await readJson<RunsIndex>(KEYS.runsIndex);
+  if (index?.version === RUNS_STORE_VERSION && Array.isArray(index.shards)) {
+    const parts = await Promise.all(
+      index.shards.map((year) => readJson<RunSummary[]>(RUNS_SHARD_PREFIX + year)),
+    );
+    return parts.flatMap((part) => (Array.isArray(part) ? part : []));
+  }
+  // Zapis sprzed shardowania: jedna wartość. Przy najbliższym zapisie przechodzi na shardy.
+  const legacy = await readJson<RunSummary[]>(KEYS.runs);
+  return Array.isArray(legacy) ? legacy : [];
+}
+
 export async function loadLocalState(): Promise<{
   profile: Profile | null;
   runs: RunSummary[];
@@ -55,7 +90,7 @@ export async function loadLocalState(): Promise<{
   const [profile, runs, vo2, lastSync, autoSyncRaw, races, feedback, onboardingRaw] =
     await Promise.all([
       readJson<Profile>(KEYS.profile),
-      readJson<RunSummary[]>(KEYS.runs),
+      loadLocalRuns(),
       readJson<Array<{ date: string; value: number }>>(KEYS.vo2),
       AsyncStorage.getItem(KEYS.lastSync),
       AsyncStorage.getItem(KEYS.autoSync),
@@ -91,13 +126,68 @@ function stripHeavyFields(runs: RunSummary[]): RunSummary[] {
 
 export async function saveLocalRuns(runs: RunSummary[]) {
   const payload = stripHeavyFields(runs);
-  try {
-    await AsyncStorage.setItem(KEYS.runs, JSON.stringify(payload));
-  } catch {
-    // Awaryjnie: bez track/hrHist w ogóle
-    const bare = runs.map(({ track: _t, hrHist: _h, ...rest }) => rest);
-    await AsyncStorage.setItem(KEYS.runs, JSON.stringify(bare));
+  const byYear = new Map<string, RunSummary[]>();
+  for (const run of payload) {
+    const year = shardOf(run);
+    const bucket = byYear.get(year);
+    if (bucket) bucket.push(run);
+    else byYear.set(year, [run]);
   }
+
+  const previous = await readJson<RunsIndex>(KEYS.runsIndex);
+  const years = [...byYear.keys()].sort().reverse();
+
+  for (const year of years) {
+    const key = RUNS_SHARD_PREFIX + year;
+    const bucket = byYear.get(year) ?? [];
+    const json = JSON.stringify(bucket);
+    // Pamięć podręczna liczy się tylko, gdy zapis potwierdza indeks — po wyczyszczeniu
+    // magazynu z zewnątrz wszystko zapisze się od nowa.
+    const known = previous?.shards.includes(year) && writtenShards.get(key) === json;
+    if (known) continue;
+    try {
+      await AsyncStorage.setItem(key, json);
+      writtenShards.set(key, json);
+    } catch {
+      // Awaryjnie: bez track/hrHist w ogóle
+      const bare = bucket.map(({ track: _t, hrHist: _h, ...rest }) => rest);
+      const bareJson = JSON.stringify(bare);
+      await AsyncStorage.setItem(key, bareJson);
+      writtenShards.set(key, bareJson);
+    }
+  }
+
+  const index: RunsIndex = { version: RUNS_STORE_VERSION, shards: years };
+  await AsyncStorage.setItem(KEYS.runsIndex, JSON.stringify(index));
+
+  // Sprzątanie dopiero po zapisie indeksu: przerwanie w środku nie gubi danych.
+  const stale = (previous?.shards ?? [])
+    .filter((year) => !byYear.has(year))
+    .map((year) => RUNS_SHARD_PREFIX + year);
+  for (const key of stale) writtenShards.delete(key);
+  await AsyncStorage.multiRemove([...stale, KEYS.runs]);
+}
+
+/** Dokąd sync dojdzie przy kolejnym uruchomieniu, gdy poprzedni skończył się niepełny. */
+export interface PendingSync {
+  /** 0 = cała historia */
+  days: number;
+  /** ISO czasu ostatniej próby */
+  at: string;
+}
+
+export async function loadPendingSync(): Promise<PendingSync | null> {
+  const value = await readJson<PendingSync>(KEYS.pendingSync);
+  if (!value || typeof value.days !== "number" || typeof value.at !== "string") return null;
+  return value;
+}
+
+export async function savePendingSync(value: PendingSync) {
+  await AsyncStorage.setItem(KEYS.pendingSync, JSON.stringify(value));
+}
+
+export async function clearPendingSync() {
+  await AsyncStorage.removeItem(KEYS.pendingSync);
 }
 
 export async function loadIgnoredActivityIds(): Promise<string[]> {

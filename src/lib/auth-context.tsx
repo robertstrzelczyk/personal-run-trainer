@@ -14,8 +14,10 @@ import {
   applyLocalBackup,
   buildLocalBackup,
   clearLocalLastSync,
+  clearPendingSync,
   loadIgnoredActivityIds,
   loadLocalState,
+  loadPendingSync,
   saveIgnoredActivityIds,
   saveLocalAutoSync,
   saveLocalFeedback,
@@ -25,13 +27,19 @@ import {
   saveLocalRuns,
   saveLocalVo2,
   saveOnboardingDone,
+  savePendingSync,
   type LocalBackup,
 } from "./local-store";
 import { getGarminApiKey } from "./garmin-key";
 import {
+  coversPending,
+  isLongSyncRange,
+  isSyncComplete,
+  mergeRunsById,
   mergeSyncIntoState,
   runGarminSync,
   shouldAutoSync,
+  shouldResumeSync,
 } from "./garmin/apply-sync";
 import type { SyncProgress, SyncResult } from "./garmin/client";
 
@@ -220,12 +228,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const ignoredIds = await loadIgnoredActivityIds();
         const snapshot = stateRef.current;
+        const requestedDays = options?.days ?? 90;
+        const checkpointIgnored: string[] = [];
         const result = await runGarminSync({
           apiKey: key,
-          days: options?.days ?? 90,
+          days: requestedDays,
           known: snapshot.runs.map((r) => ({ id: r.id, startTime: r.startTime })),
           ignoredIds,
           onProgress: setSyncProgress,
+          // Długa historia = setki zapytań. Zapisujemy po drodze, żeby zamknięcie
+          // aplikacji albo 429 w połowie nie kasowało tego, co już pobrano.
+          onCheckpoint: async (batch) => {
+            const merged = mergeRunsById(batch.runs, stateRef.current.runs);
+            stateRef.current = { ...stateRef.current, runs: merged };
+            setRuns(merged);
+            checkpointIgnored.push(...batch.ignoredIds);
+            await Promise.all([
+              saveLocalRuns(merged),
+              batch.ignoredIds.length
+                ? saveIgnoredActivityIds([...ignoredIds, ...checkpointIgnored])
+                : Promise.resolve(),
+            ]);
+          },
         });
         // Po długim syncu bierz najnowszy stan (edycje profilu w trakcie)
         const latest = stateRef.current;
@@ -255,6 +279,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             ? saveLocalLastSync(merged.lastSync)
             : Promise.resolve(),
         ]);
+        const pending = await loadPendingSync();
+        if (isSyncComplete(result)) {
+          if (pending && coversPending(requestedDays, pending.days)) await clearPendingSync();
+        } else if (isLongSyncRange(requestedDays)) {
+          const keepDays =
+            pending && !coversPending(requestedDays, pending.days) ? pending.days : requestedDays;
+          await savePendingSync({ days: keepDays, at: new Date().toISOString() });
+        }
         return result;
       } catch (e) {
         const message = e instanceof Error ? e.message : "Synchronizacja nieudana";
@@ -271,11 +303,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const tryAutoSync = useCallback(async () => {
     const current = stateRef.current;
-    if (!shouldAutoSync(current.lastSync, current.autoSync)) return;
+    const pending = await loadPendingSync();
+    const resume = shouldResumeSync(pending, current.autoSync);
+    if (!resume && !shouldAutoSync(current.lastSync, current.autoSync)) return;
     const key = await getGarminApiKey();
     if (!key) return;
     try {
-      await runSync({ silent: true, days: 30 });
+      // Niedokończona długa historia ma pierwszeństwo przed zwykłym 30-dniowym auto-syncem.
+      await runSync({ silent: true, days: resume && pending ? pending.days : 30 });
     } catch {
       // cichy auto-sync — błąd w syncError
     }
