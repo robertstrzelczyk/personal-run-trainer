@@ -5,20 +5,27 @@ tags:
 ---
 - launchApp:
     clearState: true
-- extendedWaitUntil:
-    visible:
-      id: "today-screen"
-    timeout: 15000
+- runFlow: shared/skip-onboarding.yaml
 
 - tapOn: "Ustawienia"
 - assertVisible:
     id: "settings-screen"
 
 - scrollUntilVisible:
-    element: "Wiek, wzrost i waga przychodzą z Garmin Connect.*"
+    element: "Wiek i waga przychodzą z Garmin Connect.*"
     direction: DOWN
     timeout: 10000
-- assertVisible: "Wiek, wzrost i waga przychodzą z Garmin Connect.*"
+- assertVisible: "Wiek i waga przychodzą z Garmin Connect.*"
+
+- scrollUntilVisible:
+    element:
+      id: "settings-height"
+    direction: DOWN
+- tapOn:
+    id: "settings-height"
+- eraseText
+- inputText: "182"
+- hideKeyboard
 
 - scrollUntilVisible:
     element:
@@ -64,8 +71,11 @@ tags:
 - tapOn:
     id: "settings-save-profile"
 
-# Alert: „Zapisano”
 - assertVisible: "Zapisano"
 - tapOn: "OK"
 
-- assertVisible: "Wiek, wzrost i waga przychodzą z Garmin Connect.*"
+- scrollUntilVisible:
+    element: "Wiek i waga przychodzą z Garmin Connect.*"
+    direction: UP
+    timeout: 10000
+- assertVisible: "Wiek i waga przychodzą z Garmin Connect.*"

@@ -103,6 +103,18 @@ export default function SettingsScreen() {
   }
 
   async function onSaveProfile() {
+    if (profile.age < 10 || profile.age > 100) {
+      Alert.alert("Profil", "Wiek powinien być między 10 a 100.");
+      return;
+    }
+    if (profile.maxHr < 100 || profile.maxHr > 230 || profile.restHr < 30 || profile.restHr > 100) {
+      Alert.alert("Profil", "Sprawdź tętno maksymalne i spoczynkowe.");
+      return;
+    }
+    if (profile.daysPerWeek < 2 || profile.daysPerWeek > 7) {
+      Alert.alert("Profil", "Dni biegowe: od 2 do 7.");
+      return;
+    }
     try {
       await auth.saveProfile(profile);
       Alert.alert("Zapisano", "Profil treningowy zaktualizowany.");
@@ -390,15 +402,25 @@ export default function SettingsScreen() {
             testID="settings-max-hr"
             label="Tętno maksymalne"
             keyboardType="number-pad"
-            value={String(profile.maxHr)}
-            onChangeText={(t) => setProfile({ ...profile, maxHr: Number(t) || profile.maxHr })}
+            value={profile.maxHr > 0 ? String(profile.maxHr) : ""}
+            onChangeText={(t) =>
+              setProfile((prev) => ({
+                ...prev,
+                maxHr: t.trim() === "" ? 0 : Number(t) || prev.maxHr,
+              }))
+            }
           />
           <Field
             testID="settings-rest-hr"
             label="Tętno spoczynkowe"
             keyboardType="number-pad"
-            value={String(profile.restHr)}
-            onChangeText={(t) => setProfile({ ...profile, restHr: Number(t) || profile.restHr })}
+            value={profile.restHr > 0 ? String(profile.restHr) : ""}
+            onChangeText={(t) =>
+              setProfile((prev) => ({
+                ...prev,
+                restHr: t.trim() === "" ? 0 : Number(t) || prev.restHr,
+              }))
+            }
           />
           <ChipSelect
             testID="settings-goal"
@@ -411,9 +433,12 @@ export default function SettingsScreen() {
             testID="settings-days-per-week"
             label="Dni biegowe / tydzień"
             keyboardType="number-pad"
-            value={String(profile.daysPerWeek)}
+            value={profile.daysPerWeek > 0 ? String(profile.daysPerWeek) : ""}
             onChangeText={(t) =>
-              setProfile({ ...profile, daysPerWeek: Number(t) || profile.daysPerWeek })
+              setProfile((prev) => ({
+                ...prev,
+                daysPerWeek: t.trim() === "" ? 0 : Number(t) || prev.daysPerWeek,
+              }))
             }
           />
           <Button testID="settings-save-profile" title="Zapisz profil" onPress={onSaveProfile} />

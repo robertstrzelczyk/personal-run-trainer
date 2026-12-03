@@ -1,0 +1,21 @@
+appId: pl.biegowytrener.app
+tags:
+  - energy
+---
+# Bez klucza Garmin: Energia pokazuje czytelny powód zamiast pustych pól i nie udaje danych.
+- launchApp:
+    clearState: true
+- runFlow: shared/skip-onboarding.yaml
+
+- tapOn:
+    id: "tab-energy"
+- assertVisible:
+    id: "energy-screen"
+- assertVisible: "Dziś możesz zjeść"
+- extendedWaitUntil:
+    visible:
+      id: "energy-error"
+    timeout: 10000
+- assertVisible: "Brak klucza Garmin.*"
+- assertVisible: "Odśwież z Garmina"
+- assertVisible: "Budżet wymaga wzrostu, wagi i wieku.*"
