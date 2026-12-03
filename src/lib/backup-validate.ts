@@ -132,7 +132,8 @@ function profileOf(value: unknown): Profile {
 function runOf(value: unknown, index: number): RunSummary {
   const at = `aktywność ${index + 1}`;
   if (!isRecord(value)) fail(at);
-  const run = { ...value } as unknown as RunSummary;
+  // Obiekt budowany z samych znanych pól: nieznane klucze z pliku nie trafiają do pamięci.
+  const run = {} as RunSummary;
   run.id = safeKey(text(value.id, `${at}: id`, 128), `${at}: id`);
   run.source = oneOf(value.source, SOURCES, `${at}: źródło`);
   run.startTime = instant(value.startTime, `${at}: data startu`);
@@ -142,7 +143,7 @@ function runOf(value: unknown, index: number): RunSummary {
   if (value.sport !== undefined) run.sport = oneOf(value.sport, SPORTS, `${at}: sport`);
   if (value.name !== undefined) run.name = text(value.name, `${at}: nazwa`, 300);
   for (const key of ["avgHr", "maxHr", "avgCadence", "ascentM", "decouplingPct"] as const) {
-    if (value[key] !== undefined) finite(value[key], `${at}: ${key}`, -100_000, 100_000);
+    if (value[key] !== undefined) run[key] = finite(value[key], `${at}: ${key}`, -100_000, 100_000);
   }
   if (value.track !== undefined) {
     if (!Array.isArray(value.track) || value.track.length > MAX_TRACK_POINTS) fail(`${at}: trasa`);

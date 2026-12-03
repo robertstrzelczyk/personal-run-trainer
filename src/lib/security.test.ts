@@ -12,8 +12,16 @@ describe("API base URL", () => {
     expect(resolveBaseUrl("   ", true)).toBe(DEFAULT);
   });
 
-  it("accepts https overrides and trims the trailing slash", () => {
-    expect(resolveBaseUrl("https://mock.example.com/api/", false)).toBe("https://mock.example.com/api");
+  it("in a release build only follows https overrides on garmin.com", () => {
+    expect(resolveBaseUrl("https://personal.connectapi.garmin.com/", false)).toBe(DEFAULT);
+    expect(resolveBaseUrl("https://apis.garmin.com/x/", false)).toBe("https://apis.garmin.com/x");
+    expect(resolveBaseUrl("https://attacker.example.com", false)).toBe(DEFAULT);
+    expect(resolveBaseUrl("https://garmin.com.attacker.example", false)).toBe(DEFAULT);
+    expect(resolveBaseUrl("https://notgarmin.com", false)).toBe(DEFAULT);
+  });
+
+  it("in dev accepts any https override and trims the trailing slash", () => {
+    expect(resolveBaseUrl("https://mock.example.com/api/", true)).toBe("https://mock.example.com/api");
   });
 
   it("refuses plain http in a release build, even for localhost", () => {
@@ -116,6 +124,18 @@ describe("backup import validation", () => {
     expect(() =>
       validateBackup({ ...base, runs: [{ ...run, track: [{ lat: 200, lon: 0 }] }] }),
     ).toThrow(BackupError);
+  });
+
+  it("drops unknown keys from activities instead of storing them", () => {
+    const base = goodBackup();
+    const run = (base.runs as Record<string, unknown>[])[0];
+    const out = validateBackup({
+      ...base,
+      runs: [{ ...run, avgHr: 150, injected: "x".repeat(1000), nested: { a: 1 } }],
+    });
+    expect(out.runs[0].avgHr).toBe(150);
+    expect(out.runs[0]).not.toHaveProperty("injected");
+    expect(out.runs[0]).not.toHaveProperty("nested");
   });
 
   it("refuses prototype-pollution keys", () => {
