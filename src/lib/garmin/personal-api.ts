@@ -59,7 +59,8 @@ const TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{10,8192}$/;
 type CachedToken = { key: string; token: string; expMs: number };
 let tokenCache: CachedToken | null = null;
 
-function clearTokenCache() {
+/** Wołane przy 401 i przy usuwaniu klucza z telefonu — żeby token nie przeżył klucza. */
+export function clearTokenCache() {
   tokenCache = null;
 }
 
