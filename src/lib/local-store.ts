@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { BACKUP_VERSION, validateBackup } from "./backup-validate";
 import type { Profile, RaceEvent, RunFeedback, RunSummary } from "./types";
 
 const KEYS = {
@@ -16,7 +17,7 @@ const KEYS = {
 /** Pełne track/hrHist tylko dla ostatnich N dni — starsze bez GPS/hist (limit AsyncStorage). */
 const DETAIL_RETENTION_DAYS = 90;
 
-export const BACKUP_VERSION = 1;
+export { BACKUP_VERSION };
 
 export interface LocalBackup {
   version: number;
@@ -159,11 +160,9 @@ export async function buildLocalBackup(): Promise<LocalBackup> {
   };
 }
 
-export async function applyLocalBackup(backup: LocalBackup): Promise<void> {
-  if (!backup || typeof backup !== "object") throw new Error("Nieprawidłowy plik kopii.");
-  if (!backup.profile || !Array.isArray(backup.runs)) {
-    throw new Error("Brak profilu lub aktywności w kopii.");
-  }
+export async function applyLocalBackup(input: unknown): Promise<void> {
+  // Plik z zewnątrz: najpierw walidacja, dopiero potem zapis do pamięci.
+  const backup = validateBackup(input);
   await Promise.all([
     saveLocalProfile(backup.profile),
     saveLocalRuns(backup.runs),
