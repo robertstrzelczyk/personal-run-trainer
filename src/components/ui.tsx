@@ -88,12 +88,13 @@ export function Muted({ children, light = false }: { children: string; light?: b
 
 export function Field(props: TextInputProps & { label: string; testID?: string }) {
   const { label, style, testID, ...rest } = props;
+  const valueText = typeof rest.value === "string" ? rest.value : "";
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         testID={testID}
-        accessibilityLabel={label}
+        accessibilityLabel={valueText ? `${label}, ${valueText}` : label}
         placeholderTextColor={colors.muted}
         style={[styles.input, style]}
         {...rest}

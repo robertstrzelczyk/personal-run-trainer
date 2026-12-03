@@ -24,9 +24,22 @@ tags:
 - tapOn:
     id: "stats-period-month"
 - assertVisible: "Ten miesiąc"
+- scrollUntilVisible:
+    element: "Porównanie okresów"
+    direction: DOWN
+    timeout: 10000
 - assertVisible: "Porównanie okresów"
 
+- scrollUntilVisible:
+    element:
+      id: "stats-period-year"
+    direction: UP
+    timeout: 10000
 - tapOn:
     id: "stats-period-year"
 - assertVisible: "Ten rok"
+- scrollUntilVisible:
+    element: "Porównanie okresów"
+    direction: DOWN
+    timeout: 10000
 - assertVisible: "Porównanie okresów"

@@ -70,6 +70,11 @@ tags:
 - assertVisible: "Zapisano"
 - tapOn: "OK"
 
+- scrollUntilVisible:
+    element:
+      id: "settings-age"
+    direction: UP
+    timeout: 10000
 - assertVisible:
     id: "settings-age"
-- assertVisible: "32"
+- assertVisible: "Wiek, 32"
