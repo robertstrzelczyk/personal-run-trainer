@@ -323,7 +323,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearEnergy = useCallback(async () => {
     setEnergy(null);
     setEnergyError(null);
-    await clearLocalEnergy();
+    // Waga z Garmina trafiła też do profilu — razem z kluczem znika i ona.
+    const { weightKg: _weight, ...rest } = stateRef.current.profile;
+    setProfile(rest);
+    await Promise.all([clearLocalEnergy(), saveLocalProfile(rest)]);
   }, []);
 
   const tryAutoSync = useCallback(async () => {
