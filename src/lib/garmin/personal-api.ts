@@ -15,12 +15,35 @@ export class GarminHttpError extends Error {
   }
 }
 
+const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "10.0.2.2"]);
+
+/**
+ * Bazowy adres API. Klucz i token jadą w nagłówkach, więc w wydaniu tylko https.
+ * Zwykły http dopuszczamy wyłącznie w trybie deweloperskim i tylko dla adresów lokalnych
+ * (emulator, mock). Każdy inny adres wraca do domyślnego Garmina.
+ */
+export function resolveBaseUrl(raw: string | undefined, isDev: boolean): string {
+  const value = raw?.trim();
+  if (!value) return DEFAULT_BASE;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return DEFAULT_BASE;
+  }
+  if (url.username || url.password) return DEFAULT_BASE;
+  const local = DEV_HOSTS.has(url.hostname);
+  const allowed = url.protocol === "https:" || (isDev && local && url.protocol === "http:");
+  if (!allowed) return DEFAULT_BASE;
+  return `${url.protocol}//${url.host}${url.pathname}`.replace(/\/+$/, "");
+}
+
 function baseUrl() {
-  return (
-    process.env.EXPO_PUBLIC_GARMIN_PERSONAL_API_BASE_URL ??
-    process.env.GARMIN_PERSONAL_API_BASE_URL ??
-    DEFAULT_BASE
-  ).replace(/\/$/, "");
+  const isDev = typeof __DEV__ !== "undefined" && __DEV__ === true;
+  return resolveBaseUrl(
+    process.env.EXPO_PUBLIC_GARMIN_PERSONAL_API_BASE_URL ?? process.env.GARMIN_PERSONAL_API_BASE_URL,
+    isDev,
+  );
 }
 
 const TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{10,8192}$/;

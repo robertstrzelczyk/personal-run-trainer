@@ -15,3 +15,7 @@ npm-debug.*
 *.pem
 .mobile-stash/
 .claude/
+
+# Wygenerowane przez `expo prebuild` (CNG) — zawiera m.in. debug.keystore, nie commitujemy
+/android/
+/ios/

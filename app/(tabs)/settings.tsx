@@ -21,6 +21,7 @@ import type { SyncProgress } from "@/src/lib/garmin/client";
 import { useAuth } from "@/src/lib/auth-context";
 import { deloadUntilFromToday } from "@/src/lib/coach/deload";
 import { GOAL_OPTIONS, SEX_OPTIONS } from "@/src/lib/labels";
+import { BackupError, MAX_BACKUP_BYTES, validateBackup } from "@/src/lib/backup-validate";
 import type { LocalBackup } from "@/src/lib/local-store";
 import type { Goal, Profile, Sex } from "@/src/lib/types";
 import { colors, fonts } from "@/src/theme";
@@ -137,12 +138,22 @@ export default function SettingsScreen() {
       });
       if (pick.canceled || !pick.assets?.[0]) return;
       const asset = pick.assets[0];
+      if (typeof asset.size === "number" && asset.size > MAX_BACKUP_BYTES) {
+        throw new BackupError("Plik jest za duży na kopię aplikacji.");
+      }
       const file = new File(asset.uri);
       const text = await file.text();
-      const parsed = JSON.parse(text) as LocalBackup;
+      if (text.length > MAX_BACKUP_BYTES) throw new BackupError("Plik jest za duży na kopię aplikacji.");
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new BackupError("Plik nie jest poprawnym JSON-em.");
+      }
+      const parsed: LocalBackup = validateBackup(json);
       Alert.alert(
         "Przywrócić kopię?",
-        `Nadpisze lokalne dane (${parsed.runs?.length ?? 0} aktywności).`,
+        `Nadpisze lokalne dane (${parsed.runs.length} aktywności).`,
         [
           { text: "Anuluj", style: "cancel" },
           {
